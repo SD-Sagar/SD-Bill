@@ -6,7 +6,7 @@
   const fieldIds = [
     'invoiceNumber', 'invoiceDate', 'currency', 'docStatus',
     'clientName', 'clientContact', 'clientOrg', 'clientTax',
-    'projectName', 'discountType', 'discountValue', 'taxRate'
+    'projectName', 'discountType', 'discountValue', 'taxRate', 'includeTax'
   ];
   let db, currentId = null, toastTimer, currentZoom = 0.9;
 
@@ -75,7 +75,9 @@
       ? subtotal * Math.min(raw, 100) / 100
       : Math.min(raw, subtotal);
     const taxable = Math.max(0, subtotal - discount);
-    const tax = taxable * Math.min(number($('taxRate').value), 100) / 100;
+    const tax = $('includeTax').checked
+      ? taxable * Math.min(number($('taxRate').value), 100) / 100
+      : 0;
     return { features, subtotal, discount, tax, grand: taxable + tax };
   }
 
@@ -131,6 +133,7 @@
     text('pSubtotal', amount(v.subtotal));
     text('pDiscount', '−' + amount(v.discount));
     text('pTaxAmount', amount(v.tax));
+    $('pTaxAmountRow').classList.toggle('hide', v.tax <= 0);
     text('pGrand', amount(v.grand));
     text('pWords', `${c.code} · TOTAL PAYABLE ${amount(v.grand)}`);
   }
@@ -151,7 +154,9 @@
 
   function collect() {
     const data = {};
-    fieldIds.forEach(id => data[id] = $(id).value);
+    fieldIds.forEach(id => {
+      data[id] = id === 'includeTax' ? $(id).checked : $(id).value;
+    });
     data.features = getFeatures();
     const c = calculate();
     Object.assign(data, {
@@ -169,6 +174,7 @@
       clientName: d.clientName, clientContact: d.clientContact, clientOrg: d.clientOrg,
       clientTax: d.clientTax, projectName: d.projectName, features: d.features,
       discountType: d.discountType, discountValue: d.discountValue, taxRate: d.taxRate,
+      includeTax: d.includeTax,
       subtotal: d.subtotal, discountAmount: d.discountAmount, taxAmount: d.taxAmount,
       grandTotal: d.grandTotal
     };
@@ -182,7 +188,10 @@
   }
 
   function fill(d) {
-    fieldIds.forEach(id => { if (d[id] !== undefined) $(id).value = d[id]; });
+    fieldIds.forEach(id => {
+      if (id === 'includeTax') $(id).checked = d[id] === undefined ? true : Boolean(d[id]);
+      else if (d[id] !== undefined) $(id).value = d[id];
+    });
     $('featureList').innerHTML = '';
     (d.features?.length ? d.features : [{}]).forEach(addFeature);
     currentId = d.invoiceNumber;
@@ -308,6 +317,7 @@
       else if (id === 'currency') $(id).value = 'INR';
       else if (id === 'docStatus') $(id).value = 'PAID';
       else if (id === 'discountType') $(id).value = 'percent';
+      else if (id === 'includeTax') $(id).checked = true;
       else if (id === 'discountValue' || id === 'taxRate') $(id).value = '';
       else $(id).value = '';
     });
@@ -364,7 +374,7 @@
   }
 
   function bind() {
-    fieldIds.forEach(id => $(id).addEventListener('input', render));
+    fieldIds.forEach(id => $(id).addEventListener(id === 'includeTax' ? 'change' : 'input', render));
     $('addFeature').onclick = () => addFeature();
     $('saveBtn').onclick = save;
     $('pdfBtn').onclick = exportPDF;

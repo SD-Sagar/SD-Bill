@@ -15,7 +15,8 @@ Then open <http://localhost:8000>. A modern browser and an internet connection a
 ## Features
 
 - Create invoices with client, organization, contact, tax, project, and line-item details.
-- Set INR or USD currency, payment status, discount, and tax.
+- Set INR or USD currency, payment status, discount, and tax; choose whether GST is included.
+- Tax appears on the invoice only when enabled and a nonzero tax amount is calculated.
 - Save, retrieve, filter, and verify saved invoices using a SHA-256 integrity hash.
 - Save an invoice automatically when exporting it as a PDF.
 

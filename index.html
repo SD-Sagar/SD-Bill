@@ -130,6 +130,10 @@
           <label>Discount<input id="discountValue" type="number" min="0" step="0.01"></label>
           <label>Tax / GST %<input id="taxRate" type="number" min="0" max="100" step="0.01"></label>
         </div>
+        <label class="tax-toggle">
+          <input id="includeTax" type="checkbox" checked>
+          <span>Include GST in bill</span>
+        </label>
         <div class="totals-mini">
           <div><span>Subtotal</span><b id="eSubtotal">₹0.00</b></div>
           <div><span>Discount</span><b id="eDiscount">−₹0.00</b></div>
@@ -249,7 +253,7 @@
             <div class="paper-totals">
               <div><span>Subtotal</span><b id="pSubtotal">₹0.00</b></div>
               <div><span>Discount</span><b id="pDiscount">−₹0.00</b></div>
-              <div><span>Tax / GST</span><b id="pTaxAmount">₹0.00</b></div>
+              <div id="pTaxAmountRow"><span>Tax / GST</span><b id="pTaxAmount">₹0.00</b></div>
               <div class="grand"><span>GRAND TOTAL</span><b id="pGrand">₹0.00</b></div>
               <small id="pWords">Amount payable</small>
             </div>
