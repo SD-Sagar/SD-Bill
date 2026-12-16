@@ -1,0 +1,299 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="theme-color" content="#070b14">
+  <title>SD-Bill | SD-Dev Consultancy</title>
+  <link rel="icon" type="image/png" href="./logo-mark.png">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=DM+Mono:wght@400;500&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="style.css">
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/html2pdf.js/0.10.1/html2pdf.bundle.min.js" defer></script>
+  <script src="script.js" defer></script>
+</head>
+<body>
+  <div class="app">
+    <!-- LEFT: STUDIO EDITOR -->
+    <aside class="editor">
+      <header class="brand">
+        <img class="brand-logo" src="./logo-mark.png" alt="" aria-hidden="true">
+        <div class="brand-text">
+          <b>SD-BILL</b>
+          <small>SD-DEV CONSULTANCY</small>
+        </div>
+        <span class="local"><i></i> LOCAL VAULT</span>
+      </header>
+
+      <div class="intro">
+        <div>
+          <p class="eyebrow">DOCUMENT WORKSPACE</p>
+          <h1>Invoice studio<span>.</span></h1>
+          <p class="muted">Create, verify, and export precision client receipts.</p>
+        </div>
+        <button class="icon-btn" id="newBtn" title="Create new invoice" aria-label="New invoice">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>
+        </button>
+      </div>
+
+      <div class="actions">
+        <button class="btn primary" id="saveBtn">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"><path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z"/><polyline points="17 21 17 13 7 13 7 21"/><polyline points="7 3 7 8 15 8"/></svg>
+          Save Invoice
+        </button>
+        <button class="btn secondary" id="pdfBtn">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+          Save &amp; export PDF
+        </button>
+      </div>
+
+      <!-- 01 -->
+      <section class="section">
+        <div class="section-head">
+          <span>01</span>
+          <div>
+            <b>Invoice details</b>
+            <small>Document identity, status & currency</small>
+          </div>
+        </div>
+        <div class="fields two">
+          <label>Invoice / receipt number<input id="invoiceNumber"></label>
+          <label>Issue date<input id="invoiceDate" type="date"></label>
+          <label>Currency
+            <select id="currency">
+              <option value="INR">INR · ₹</option>
+              <option value="USD">USD · $</option>
+            </select>
+          </label>
+          <label>Payment status
+            <select id="docStatus">
+              <option value="PAID">PAID · SETTLED</option>
+              <option value="DUE">DUE ON RECEIPT</option>
+              <option value="PARTIAL">PARTIAL ADVANCE</option>
+            </select>
+          </label>
+        </div>
+      </section>
+
+      <!-- 02 -->
+      <section class="section">
+        <div class="section-head">
+          <span>02</span>
+          <div>
+            <b>Client information</b>
+            <small>Recipient & tax registration</small>
+          </div>
+        </div>
+        <div class="fields two">
+          <label class="wide">Client name<input id="clientName" placeholder="Client's full name"></label>
+          <label>Client email / phone<input id="clientContact" placeholder="Email or phone"></label>
+          <label>Customer organization<input id="clientOrg" placeholder="Organization name"></label>
+          <label class="wide">PAN / GST number<input id="clientTax" placeholder="PAN or GSTIN (optional)"></label>
+        </div>
+      </section>
+
+      <!-- 03 -->
+      <section class="section">
+        <div class="section-head">
+          <span>03</span>
+          <div>
+            <b>Project & features</b>
+            <small>Itemize deliverables & feature pricing</small>
+          </div>
+        </div>
+        <label class="single">Project name<input id="projectName" placeholder="Project or engagement name"></label>
+        <div class="item-labels">
+          <span>FEATURE LINE ITEMS</span>
+          <span>PRICE</span>
+        </div>
+        <div id="featureList" class="feature-list"></div>
+        <button class="add-btn" id="addFeature">＋ &nbsp;Add feature item</button>
+      </section>
+
+      <!-- 04 -->
+      <section class="section">
+        <div class="section-head">
+          <span>04</span>
+          <div>
+            <b>Adjustments</b>
+            <small>Discounts and tax calculation</small>
+          </div>
+        </div>
+        <div class="fields three">
+          <label>Discount type
+            <select id="discountType">
+              <option value="percent">Percent (%)</option>
+              <option value="flat">Flat amount</option>
+            </select>
+          </label>
+          <label>Discount<input id="discountValue" type="number" min="0" step="0.01"></label>
+          <label>Tax / GST %<input id="taxRate" type="number" min="0" max="100" step="0.01"></label>
+        </div>
+        <div class="totals-mini">
+          <div><span>Subtotal</span><b id="eSubtotal">₹0.00</b></div>
+          <div><span>Discount</span><b id="eDiscount">−₹0.00</b></div>
+          <div><span>Tax / GST</span><b id="eTax">₹0.00</b></div>
+          <div class="grand"><span>Grand total</span><b id="eGrand">₹0.00</b></div>
+        </div>
+      </section>
+
+      <!-- 05 -->
+      <section class="section">
+        <div class="section-head">
+          <span>05</span>
+          <div>
+            <b>Receipt vault</b>
+            <small>Retrieve & SHA-256 verify local receipts</small>
+          </div>
+        </div>
+        <div class="search">
+          <input id="lookupId" placeholder="Enter receipt number">
+          <button class="btn secondary" id="loadBtn">Load</button>
+        </div>
+        <div class="search-actions">
+          <button class="btn secondary" id="historyToggle" type="button" aria-expanded="false" aria-controls="savedBills">Show saved bills</button>
+          <button class="btn verify" id="verifyBtn">◎ Verify hash</button>
+        </div>
+        <div id="savedBills" hidden>
+          <div class="search-actions">
+            <button class="btn secondary" id="searchBtn" type="button">Refresh list</button>
+          </div>
+          <input id="filterText" class="filter" placeholder="Filter saved receipts by ID or client...">
+          <div id="history" class="history"></div>
+        </div>
+        <p id="status" class="status" aria-live="polite">Invoices are stored locally in IndexedDB.</p>
+      </section>
+
+      <footer class="editor-footer">
+        <span>SD-DEV CONSULTANCY</span>
+        <span>SHA-256 LOCAL VAULT</span>
+      </footer>
+    </aside>
+
+    <!-- RIGHT: LIVE A4 DOCUMENT PREVIEW -->
+    <main class="preview">
+      <div class="preview-bar">
+        <div class="preview-title">
+          <i></i>
+          <b>LIVE DOCUMENT PREVIEW</b>
+          <span>A4 · 210 × 297 MM</span>
+        </div>
+        <div class="zoom-controls" aria-label="Preview zoom">
+          <button type="button" data-zoom="0.75">75%</button>
+          <button type="button" data-zoom="0.9" class="active">90%</button>
+          <button type="button" data-zoom="1">100%</button>
+        </div>
+      </div>
+
+      <div class="paper-stage" id="paperStage">
+        <article class="paper" id="invoicePaper">
+          <div class="paper-accent"></div>
+
+          <header class="paper-head">
+            <div class="paper-brand">
+              <img class="paper-logo" src="./logo-mark.png" alt="SD-Dev logo">
+              <div>
+                <h2>SD-Dev Consultancy</h2>
+                <p>SOFTWARE · DESIGN · DIGITAL SOLUTIONS</p>
+              </div>
+            </div>
+            <div class="paper-title">
+              <span class="doc-badge" id="pStatusBadge">PAID · SETTLED</span>
+              <h1>INVOICE</h1>
+              <b id="pNumber">—</b>
+            </div>
+          </header>
+
+          <div class="rule"></div>
+
+          <section class="paper-meta">
+            <div class="billed-box">
+              <span class="micro">BILLED TO</span>
+              <h3 id="pClient">Client name</h3>
+              <div id="pContactRow" class="client-detail hide">
+                <span class="micro">EMAIL / PHONE</span>
+                <span id="pContact"></span>
+              </div>
+              <div id="pOrgRow" class="client-detail hide">
+                <span class="micro">ORGANIZATION</span>
+                <span id="pOrg"></span>
+              </div>
+              <div id="pTaxRow" class="client-detail hide">
+                <span class="micro">PAN / GSTIN</span>
+                <span id="pTax"></span>
+              </div>
+            </div>
+            <div class="meta-right">
+              <div><span class="micro">ISSUE DATE</span><b id="pDate">—</b></div>
+              <div><span class="micro">CURRENCY</span><b id="pCurrency">INR · ₹</b></div>
+              <div class="project-pill"><span class="micro">PROJECT / ENGAGEMENT</span><b id="pProject">Project name</b></div>
+            </div>
+          </section>
+
+          <section class="receipt-table">
+            <div class="table-head">
+              <span>FEATURE & DELIVERABLE DESCRIPTION</span>
+              <span>DELIVERY</span>
+              <span>AMOUNT</span>
+            </div>
+            <div id="pItems"></div>
+          </section>
+
+          <section class="paper-bottom-area">
+            <div class="note">
+              <span class="micro">CONSULTANCY NOTE</span>
+              <p>Thank you for partnering with SD-Dev Consultancy. All listed deliverables and feature milestones have been executed to specification.</p>
+              <span class="stamp">✓ &nbsp; VERIFIED PROJECT SERVICES</span>
+            </div>
+            <div class="paper-totals">
+              <div><span>Subtotal</span><b id="pSubtotal">₹0.00</b></div>
+              <div><span>Discount</span><b id="pDiscount">−₹0.00</b></div>
+              <div><span>Tax / GST</span><b id="pTaxAmount">₹0.00</b></div>
+              <div class="grand"><span>GRAND TOTAL</span><b id="pGrand">₹0.00</b></div>
+              <small id="pWords">Amount payable</small>
+            </div>
+          </section>
+
+          <footer class="paper-footer">
+            <div class="footer-tagline">
+              <b>Built with precision.</b>
+              <p>Thank you for choosing independent software craftsmanship.</p>
+            </div>
+            <div class="signature">
+              <div class="signature-image" id="signatureWrap">
+                <img id="signatureImage" src="./signature.png" alt="Authorized consultant signature">
+                <span>signature.png</span>
+              </div>
+              <div class="signature-line"></div>
+              <b>Authorized Consultant</b>
+              <small>SD-Dev Consultancy</small>
+            </div>
+          </footer>
+
+          <div class="paper-id">
+            <span>SD-DEV CONSULTANCY · OFFICIAL PROJECT RECEIPT</span>
+            <span id="pFooterNumber">—</span>
+          </div>
+        </article>
+      </div>
+    </main>
+  </div>
+
+  <template id="featureTemplate">
+    <div class="feature">
+      <div class="feature-title-row">
+        <input class="f-title" placeholder="Feature / service title" aria-label="Feature title">
+        <button class="remove" type="button" title="Delete feature">×</button>
+      </div>
+      <input class="f-desc" placeholder="Short scope description (optional)" aria-label="Feature description">
+      <div class="feature-foot">
+        <label>DELIVERY<input class="f-date" type="date"></label>
+        <label class="price">PRICE <span class="symbol">₹</span><input class="f-price" type="number" min="0" step="0.01"></label>
+      </div>
+    </div>
+  </template>
+
+  <div class="toast" id="toast" role="status"></div>
+</body>
+</html>
