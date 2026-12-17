@@ -1,10 +1,13 @@
-/* SD-Bill: browser-only invoice studio. Data is stored locally in IndexedDB & localStorage. */
+/* SD-Bill: browser-based invoice studio with a local cache and Supabase cloud storage. */
 (() => {
   'use strict';
   const $ = id => document.getElementById(id);
   const DB_NAME = 'sd-bill-local', STORE = 'invoices', DB_VERSION = 1;
   const DRAFT_KEY = 'sd-bill-draft-v1';
   const DRAFTS_KEY = 'sd-bill-drafts-v1';
+  const CLOUD_DRAFTS_KEY_PREFIX = 'sd-bill-cloud-drafts-v1-';
+  const CLOUD_AUTOSAVE_KEY_PREFIX = 'sd-bill-cloud-autosave-v1-';
+  const CLOUD_AUTOSAVE_PREFIX = 'autosave-';
   const DEFAULT_NOTE = 'Thank you for partnering with SD-Dev Consultancy. All listed deliverables and feature milestones have been executed to specification.';
 
   const fieldIds = [
@@ -22,6 +25,13 @@
   let draftTimer = null;
   let currentZoom = 0.9;
   let cachedBills = [];
+  let cloudDrafts = [];
+  let cloudDeletedDraftIds = new Set();
+  let cloudDraftSyncQueue = Promise.resolve();
+  let cloudMode = false;
+  let currentBrand = null;
+  let activeInvoiceMetadata = null;
+  let initializedCloudUserId = null;
   let vaultStatus = 'ALL';
   let isSuppressingDirty = false;
   let pendingModalAction = null;
@@ -53,8 +63,13 @@
 
   const makeId = () => {
     const stamp = Date.now().toString(36).toUpperCase().slice(-4);
-    const rand = Math.random().toString(36).slice(2, 5).toUpperCase();
+    const bytes = crypto.getRandomValues(new Uint8Array(4));
+    const rand = [...bytes].map(byte => byte.toString(16).padStart(2, '0')).join('').toUpperCase();
     return `SD-${new Date().getFullYear()}-${stamp}${rand}`;
+  };
+  const makeVerifyCode = () => {
+    const bytes = crypto.getRandomValues(new Uint8Array(8));
+    return [...bytes].map(byte => byte.toString(16).padStart(2, '0')).join('').toUpperCase();
   };
 
   const relativeTime = iso => {
@@ -102,24 +117,46 @@
 
   function scheduleAutosave() {
     clearTimeout(draftTimer);
+    const accountId = cloudMode ? window.SDBillCloud.currentUser()?.id : null;
+    const snapshot = {
+      currentId,
+      activeDraftId,
+      data: collect(),
+      accountId,
+      savedAt: new Date().toISOString()
+    };
+    try {
+      localStorage.setItem(getAutosaveStorageKey(accountId), JSON.stringify(snapshot));
+    } catch (_) { /* ignore storage quota errors */ }
+    if (!cloudMode) return;
     draftTimer = setTimeout(() => {
-      try {
-        localStorage.setItem(DRAFT_KEY, JSON.stringify({
-          currentId,
-          activeDraftId,
-          data: collect()
-        }));
-      } catch (_) { /* ignore storage quota errors */ }
+      if (window.SDBillCloud.currentUser()?.id !== accountId) return;
+      const entry = {
+        draftId: `${CLOUD_AUTOSAVE_PREFIX}${accountId}`,
+        savedAt: snapshot.savedAt,
+        sourceId: currentId,
+        data: snapshot.data
+      };
+      window.SDBillCloud.upsertDraft(entry, accountId).catch(error => {
+        status(`Autosave is local, but cloud sync failed: ${error.message}`, true);
+      });
     }, 350);
   }
 
   function clearAutosave() {
     clearTimeout(draftTimer);
-    try { localStorage.removeItem(DRAFT_KEY); } catch (_) { /* noop */ }
+    const accountId = cloudMode ? window.SDBillCloud.currentUser()?.id : null;
+    try { localStorage.removeItem(getAutosaveStorageKey(accountId)); } catch (_) { /* noop */ }
+    if (cloudMode && accountId) {
+      window.SDBillCloud.deleteDraft(`${CLOUD_AUTOSAVE_PREFIX}${accountId}`, accountId).catch(error => {
+        status(`Could not clear the cloud autosave: ${error.message}`, true);
+      });
+    }
   }
 
   /* ================= NAMED DRAFTS BOX (localStorage) ================= */
   function getDrafts() {
+    if (cloudMode) return cloudDrafts;
     try {
       const raw = localStorage.getItem(DRAFTS_KEY);
       const parsed = raw ? JSON.parse(raw) : [];
@@ -130,12 +167,64 @@
   }
 
   function setDrafts(list) {
+    const previous = cloudMode ? cloudDrafts : [];
+    if (cloudMode) cloudDrafts = list;
     try {
-      localStorage.setItem(DRAFTS_KEY, JSON.stringify(list));
+      if (cloudMode) {
+        const nextIds = new Set(list.map(item => item.draftId));
+        previous.forEach(item => {
+          if (!nextIds.has(item.draftId)) cloudDeletedDraftIds.add(item.draftId);
+        });
+        list.forEach(item => cloudDeletedDraftIds.delete(item.draftId));
+        saveCloudDraftBackup();
+      } else {
+        localStorage.setItem(DRAFTS_KEY, JSON.stringify(list));
+      }
     } catch (e) {
       notify('Could not save draft: ' + e.message, true);
     }
     updateDraftsBadge(list.length);
+    if (cloudMode) {
+      const ownerId = window.SDBillCloud.currentUser().id;
+      const deleteIds = [...cloudDeletedDraftIds];
+      const snapshot = list.slice();
+      cloudDraftSyncQueue = cloudDraftSyncQueue.then(async () => {
+        if (window.SDBillCloud.currentUser()?.id !== ownerId) return;
+        for (const draftId of deleteIds) {
+          await window.SDBillCloud.deleteDraft(draftId, ownerId);
+          if (window.SDBillCloud.currentUser()?.id !== ownerId) return;
+          cloudDeletedDraftIds.delete(draftId);
+          saveCloudDraftBackup(ownerId);
+        }
+        for (const entry of snapshot) {
+          if (window.SDBillCloud.currentUser()?.id !== ownerId) return;
+          await window.SDBillCloud.upsertDraft(entry, ownerId);
+        }
+        saveCloudDraftBackup(ownerId);
+      }).catch(error => {
+        if (window.SDBillCloud.currentUser()?.id === ownerId) {
+          status(`Draft is saved locally, but cloud sync failed: ${error.message}`, true);
+        }
+      });
+    }
+  }
+
+  function getAutosaveStorageKey(accountId = null) {
+    if (!cloudMode) return DRAFT_KEY;
+    const id = accountId || window.SDBillCloud.currentUser()?.id;
+    return id ? `${CLOUD_AUTOSAVE_KEY_PREFIX}${id}` : DRAFT_KEY;
+  }
+
+  function saveCloudDraftBackup(accountId = null) {
+    if (!cloudMode) return;
+    const user = window.SDBillCloud.currentUser();
+    const ownerId = accountId || user?.id;
+    if (!ownerId || ownerId !== user?.id) return;
+    localStorage.setItem(`${CLOUD_DRAFTS_KEY_PREFIX}${ownerId}`, JSON.stringify({
+      accountId: ownerId,
+      drafts: cloudDrafts,
+      deletedIds: [...cloudDeletedDraftIds]
+    }));
   }
 
   function updateDraftsBadge(count = getDrafts().length) {
@@ -202,7 +291,11 @@
         guardUnsaved(() => {
           activeDraftId = item.draftId;
           clearAutosave();
-          fill(d, { loadedId: item.sourceId || null, dirty: true });
+          const source = item.sourceId
+            ? cachedBills.find(invoice => invoice.invoiceNumber === item.sourceId)
+            : null;
+          const restored = source ? { ...source, ...d, brand: d.brand || source.brand } : d;
+          fill(restored, { loadedId: item.sourceId || null, dirty: true });
           status(`Resumed draft ${d.invoiceNumber || ''}.`);
           notify('Draft loaded');
         });
@@ -217,7 +310,19 @@
     host.append(frag);
   }
 
-  function openDraftsModal() {
+  async function openDraftsModal() {
+    if (cloudMode) {
+      try {
+        const user = window.SDBillCloud.currentUser();
+        if (!user) throw new Error('You are no longer signed in.');
+        const allDrafts = await window.SDBillCloud.fetchDrafts(user.id);
+        if (window.SDBillCloud.currentUser()?.id !== user.id) return;
+        cloudDrafts = allDrafts.filter(draft => draft.draftId !== `${CLOUD_AUTOSAVE_PREFIX}${user.id}`);
+        updateDraftsBadge(cloudDrafts.length);
+      } catch (error) {
+        status(`Could not refresh drafts: ${error.message}`, true);
+      }
+    }
     renderDraftsList();
     $('draftsModal').hidden = false;
     $('closeDraftsBtn').focus();
@@ -419,6 +524,8 @@
     const c = getCurrency(), v = calculate();
     const st = $('docStatus').value;
     const partial = st === 'PARTIAL';
+    applyBrand(currentBrand);
+    renderVerificationFooter(activeInvoiceMetadata);
 
     $('featureList').classList.toggle('partial-mode', partial);
     $('pItems').parentElement.classList.toggle('partial-mode', partial);
@@ -551,7 +658,47 @@
       taxAmount: c.tax,
       grandTotal: c.grand
     });
+    data.brand = currentBrand || window.SDBillCloud.brandSnapshot();
     return data;
+  }
+
+  function applyBrand(brand) {
+    if (!brand) return;
+    const companyName = brand.companyName || 'SD-Dev Consultancy';
+    $('pBrandName').textContent = companyName;
+    $('pBrandFooterName').textContent = companyName;
+    $('pPaperIdLabel').textContent = `${companyName.toUpperCase()} · OFFICIAL PROJECT RECEIPT`;
+    $('pLogo').src = brand.logoUrl || './logo-mark.png';
+    $('pLogo').alt = `${companyName} logo`;
+    const signatureImage = $('signatureImage');
+    const signatureLabel = $('signatureWrap').querySelector('span');
+    if (brand.signatureUrl) {
+      signatureImage.hidden = false;
+      signatureLabel.hidden = false;
+      signatureImage.src = brand.signatureUrl;
+    } else {
+      signatureImage.hidden = true;
+      signatureLabel.hidden = true;
+      signatureImage.removeAttribute('src');
+    }
+  }
+
+  function renderVerificationFooter(invoice) {
+    const footer = $('paperVerification');
+    const link = $('paperVerifyLink');
+    const hashNode = $('paperVerifyHash');
+    if (!invoice?.verifyCode || !invoice?.lastExportedHash) {
+      footer.hidden = true;
+      return;
+    }
+    const url = new URL(location.pathname, location.origin);
+    url.searchParams.set('verify', invoice.invoiceNumber);
+    url.searchParams.set('code', invoice.verifyCode);
+    url.searchParams.set('hash', invoice.lastExportedHash);
+    link.href = url.href;
+    link.textContent = url.href;
+    hashNode.textContent = `SHA-256 ${invoice.lastExportedHash.slice(0, 16)}`;
+    footer.hidden = false;
   }
 
   function canonicalV1(d) {
@@ -598,15 +745,30 @@
     };
   }
 
+  function canonicalV3(d) {
+    return {
+      ...canonicalV2(d),
+      brand: {
+        companyName: d.brand?.companyName ?? '',
+        logoUrl: d.brand?.logoUrl ?? '',
+        signatureUrl: d.brand?.signatureUrl ?? ''
+      }
+    };
+  }
+
   async function hash(d, version = 2) {
     if (!window.crypto?.subtle) throw Error('Web Crypto requires localhost or HTTPS.');
-    const payload = version === 1 ? canonicalV1(d) : canonicalV2(d);
+    const payload = version === 1
+      ? canonicalV1(d)
+      : version === 2 ? canonicalV2(d) : canonicalV3(d);
     const bytes = new TextEncoder().encode(JSON.stringify(payload));
     const digest = await crypto.subtle.digest('SHA-256', bytes);
     return [...new Uint8Array(digest)].map(b => b.toString(16).padStart(2, '0')).join('');
   }
 
   function fill(d, { loadedId = null, dirty = false } = {}) {
+    currentBrand = d.brand || window.SDBillCloud.brandSnapshot();
+    activeInvoiceMetadata = loadedId ? d : null;
     isSuppressingDirty = true;
     fieldIds.forEach(id => {
       if (id === 'includeTax') $(id).checked = d[id] === undefined ? true : Boolean(d[id]);
@@ -643,9 +805,13 @@
     `;
   }
 
-  async function loadCache() {
-    if (!db) return [];
-    cachedBills = await request(store('readonly').getAll());
+  async function loadCache(ownerId = null) {
+    if (cloudMode) {
+      cachedBills = await window.SDBillCloud.fetchInvoices(ownerId || window.SDBillCloud.currentUser()?.id);
+    } else {
+      if (!db) return [];
+      cachedBills = await request(store('readonly').getAll());
+    }
     cachedBills.sort((a, b) => String(b.updatedAt || '').localeCompare(String(a.updatedAt || '')));
     refreshClientPresets();
     return cachedBills;
@@ -679,7 +845,12 @@
   }
 
   async function save() {
+    const cloudOwnerId = cloudMode ? window.SDBillCloud.currentUser()?.id : null;
     const d = collect();
+    if (cloudMode && !cloudOwnerId) {
+      status('Your session ended. Sign in again before saving.', true);
+      return false;
+    }
     if (!d.invoiceNumber) {
       status('Enter a receipt number.', true);
       notify('Enter a receipt number', true);
@@ -702,42 +873,77 @@
       notify('Discount exceeds subtotal', true);
       return false;
     }
-    if (!db) {
+    if (!db && !cloudMode) {
       status('Local database unavailable.', true);
       return false;
     }
 
+    let localSaved = false;
+    let cloudSaved = false;
     try {
-      const existing = await request(store('readonly').get(d.invoiceNumber));
+      const localExisting = db && !cloudMode
+        ? await request(store('readonly').get(d.invoiceNumber))
+        : null;
+      const cloudExisting = cloudMode
+        ? cachedBills.find(invoice => invoice.invoiceNumber === d.invoiceNumber)
+        : null;
+      const existing = cloudMode ? cloudExisting : localExisting;
+      const previousLocalVersion = currentId === d.invoiceNumber ? localExisting : null;
+      const expectedUpdatedAt = currentId === d.invoiceNumber
+        ? activeInvoiceMetadata?.updatedAt
+        : null;
       if (existing && currentId !== d.invoiceNumber) {
         status('Receipt number exists. Load it first to edit, or generate a new ID.', true);
         notify('Receipt number already exists', true);
         return false;
       }
-      d.hashVersion = 2;
-      d.integrityHash = await hash(d, 2);
-      d.createdAt = existing?.createdAt || new Date().toISOString();
+      d.brand = currentBrand || window.SDBillCloud.brandSnapshot();
+      d.verifyCode = existing?.verifyCode || previousLocalVersion?.verifyCode || makeVerifyCode();
+      d.hashVersion = 3;
+      d.integrityHash = await hash(d, 3);
+      d.createdAt = existing?.createdAt || previousLocalVersion?.createdAt || new Date().toISOString();
       d.updatedAt = new Date().toISOString();
-      await request(store('readwrite').put(d));
+      d.lastExportedAt = existing?.lastExportedAt || previousLocalVersion?.lastExportedAt || null;
+      d.lastExportedHash = existing?.lastExportedHash || previousLocalVersion?.lastExportedHash || null;
+      if (db && !cloudMode) {
+        await request(store('readwrite').put(d));
+        localSaved = true;
+      }
       currentId = d.invoiceNumber;
+      if (cloudMode) {
+        window.SDBillCloud.setSyncStatus('SYNCING…', 'syncing');
+        await window.SDBillCloud.upsertInvoice(d, expectedUpdatedAt, cloudOwnerId);
+        cloudSaved = true;
+      }
       clearAutosave();
       if (activeDraftId) removeDraftById(activeDraftId);
       setDirty(false);
-      await loadCache();
-      status(`Saved ${d.invoiceNumber} locally with SHA-256 integrity hash.`);
+      await loadCache(cloudOwnerId);
+      activeInvoiceMetadata = cachedBills.find(invoice => invoice.invoiceNumber === d.invoiceNumber) || d;
+      window.SDBillCloud.setSyncStatus('CLOUD VAULT', 'ready');
+      status(`Saved ${d.invoiceNumber} with a SHA-256 integrity hash${cloudMode ? ' and synced to your cloud vault' : ' locally'}.`);
       if (!$('savedBills').hidden) refreshHistory();
       notify('Invoice saved');
       return true;
     } catch (e) {
-      status(e.message, true);
-      notify(e.message, true);
+      window.SDBillCloud.setSyncStatus('SYNC ERROR', 'error');
+      const message = cloudMode
+        ? cloudSaved
+          ? `Invoice is saved in the cloud, but the vault could not refresh: ${e.message}`
+          : `Cloud save failed; your in-progress work remains in this browser's autosave: ${e.message}`
+        : `${localSaved ? 'Invoice is saved on this device, but cloud sync failed' : 'Could not save invoice'}: ${e.message}`;
+      status(message, true);
+      notify(cloudSaved ? 'Vault refresh failed' : cloudMode ? 'Cloud save failed' : localSaved ? 'Cloud sync failed' : 'Save failed', true);
       return false;
     }
   }
 
   async function performLoad(id) {
     try {
-      const d = await request(store('readonly').get(id));
+      if (cloudMode) await loadCache(window.SDBillCloud.currentUser()?.id);
+      const d = cloudMode
+        ? cachedBills.find(invoice => invoice.invoiceNumber === id)
+        : await request(store('readonly').get(id));
       if (!d) {
         showVerifyCard('missing', 'NOT FOUND', `No saved receipt matches "${id}".`);
         return status('NOT FOUND — no saved receipt matches that ID.', true);
@@ -767,15 +973,18 @@
     }
     $('lookupId').value = id;
     try {
-      const d = await request(store('readonly').get(id));
+      if (cloudMode) await loadCache(window.SDBillCloud.currentUser()?.id);
+      const d = cloudMode
+        ? cachedBills.find(invoice => invoice.invoiceNumber === id)
+        : await request(store('readonly').get(id));
       if (!d) {
         showVerifyCard('missing', 'NOT FOUND', `No saved receipt matches "${id}".`);
         return status('NOT FOUND — no saved receipt matches that ID.', true);
       }
-      const ver = d.hashVersion === 2 ? 2 : 1;
+      const ver = d.hashVersion === 3 ? 3 : d.hashVersion === 2 ? 2 : 1;
       const actual = await hash(d, ver);
       if (actual === d.integrityHash) {
-        const note = ver === 1 ? ' (legacy hash — save to upgrade to v2)' : '';
+        const note = ver < 3 ? ' (legacy hash — save to upgrade to v3)' : '';
         showVerifyCard('valid', 'VERIFIED · AUTHENTIC', `${d.invoiceNumber} matches its SHA-256 hash${note}.`, actual);
         status(`VERIFIED — ${d.invoiceNumber} matches its SHA-256 hash.`);
         notify('Receipt verified');
@@ -789,15 +998,28 @@
 
   async function remove(id) {
     if (!confirm(`Delete receipt ${id}? This cannot be undone.`)) return;
-    await request(store('readwrite').delete(id));
-    if (currentId === id) {
-      clearAutosave();
-      resetToNewInvoice();
+    const cloudOwnerId = cloudMode ? window.SDBillCloud.currentUser()?.id : null;
+    try {
+      if (cloudMode) {
+        if (!cloudOwnerId) throw new Error('Your session ended. Sign in again before deleting.');
+        window.SDBillCloud.setSyncStatus('SYNCING…', 'syncing');
+        await window.SDBillCloud.deleteInvoice(id, cloudOwnerId);
+      }
+      if (db && !cloudMode) await request(store('readwrite').delete(id));
+      if (currentId === id) {
+        clearAutosave();
+        resetToNewInvoice();
+      }
+      await loadCache(cloudOwnerId);
+      window.SDBillCloud.setSyncStatus('CLOUD VAULT', 'ready');
+      refreshHistory();
+      status(`Receipt ${id} deleted.`);
+      notify('Receipt deleted');
+    } catch (error) {
+      window.SDBillCloud.setSyncStatus('SYNC ERROR', 'error');
+      status(`Could not delete receipt ${id}: ${error.message}`, true);
+      notify('Receipt delete failed', true);
     }
-    await loadCache();
-    refreshHistory();
-    status(`Receipt ${id} deleted.`);
-    notify('Receipt deleted');
   }
 
   function duplicateInvoice(sourceData = null) {
@@ -805,7 +1027,9 @@
       const base = sourceData ? structuredClone(sourceData) : collect();
       base.invoiceNumber = makeId();
       base.invoiceDate = today();
+      base.brand = window.SDBillCloud.brandSnapshot();
       activeDraftId = null;
+      activeInvoiceMetadata = null;
       clearAutosave();
       fill(base, { loadedId: null, dirty: true });
       status(`Duplicated as new draft ${base.invoiceNumber}.`);
@@ -864,6 +1088,8 @@
     isSuppressingDirty = true;
     currentId = null;
     activeDraftId = null;
+    activeInvoiceMetadata = null;
+    currentBrand = window.SDBillCloud.brandSnapshot();
     clearAutosave();
     fieldIds.forEach(id => {
       if (id === 'invoiceNumber') $(id).value = makeId();
@@ -917,7 +1143,30 @@
   }
 
   async function exportPDF() {
+    const cloudOwnerId = cloudMode ? window.SDBillCloud.currentUser()?.id : null;
     if (!await save()) return;
+    if (cloudMode) {
+      try {
+        if (!cloudOwnerId) throw new Error('Your session ended. Sign in again before exporting.');
+        const invoice = cachedBills.find(item => item.invoiceNumber === currentId);
+        if (!invoice) throw new Error('Saved invoice could not be retrieved for verification.');
+        window.SDBillCloud.setSyncStatus('SYNCING…', 'syncing');
+        const exportedAt = await window.SDBillCloud.recordExport(invoice, cloudOwnerId);
+        invoice.lastExportedAt = exportedAt;
+        invoice.lastExportedHash = invoice.integrityHash;
+        activeInvoiceMetadata = invoice;
+        if (db && !cloudMode) await request(store('readwrite').put(invoice));
+        await loadCache();
+        activeInvoiceMetadata = cachedBills.find(item => item.invoiceNumber === currentId) || invoice;
+        render();
+        window.SDBillCloud.setSyncStatus('CLOUD VAULT', 'ready');
+      } catch (error) {
+        window.SDBillCloud.setSyncStatus('SYNC ERROR', 'error');
+        status(`Could not record this export for public verification: ${error.message}`, true);
+        notify('Verification record could not be saved', true);
+        return;
+      }
+    }
     render();
     const paper = $('invoicePaper');
     const prevTransform = paper.style.transform;
@@ -976,7 +1225,7 @@
   }
 
   async function importVaultJSON(file) {
-    if (!file || !db) return;
+    if (!file || (!db && !cloudMode)) return;
     try {
       const textData = await file.text();
       const parsed = JSON.parse(textData);
@@ -985,16 +1234,44 @@
         return notify('No valid invoices found in JSON', true);
       }
       let count = 0;
-      for (const item of list) {
-        if (!item?.invoiceNumber) continue;
+      const failures = [];
+      const seen = new Set();
+      for (const source of list) {
+        if (!source?.invoiceNumber) continue;
+        const item = structuredClone(source);
         item.invoiceNumber = String(item.invoiceNumber).trim();
-        await request(store('readwrite').put(item));
-        count++;
+        if (!item.invoiceNumber || seen.has(item.invoiceNumber)) {
+          failures.push(String(source.invoiceNumber || 'unknown'));
+          continue;
+        }
+        seen.add(item.invoiceNumber);
+        if (cloudMode && cachedBills.some(invoice => invoice.invoiceNumber === item.invoiceNumber)) {
+          failures.push(`${item.invoiceNumber} (already exists)`);
+          continue;
+        }
+        try {
+          item.brand = item.brand || window.SDBillCloud.brandSnapshot();
+          item.verifyCode = item.verifyCode || makeVerifyCode();
+          item.hashVersion = Number(item.hashVersion) || (item.integrityHash ? 2 : 3);
+          if (!item.integrityHash || item.hashVersion === 3) {
+            if (item.hashVersion === 3) item.integrityHash = await hash(item, 3);
+            else item.integrityHash = await hash(item, item.hashVersion);
+          }
+          item.createdAt = item.createdAt || new Date().toISOString();
+          item.updatedAt = new Date().toISOString();
+          item.lastExportedAt = null;
+          item.lastExportedHash = null;
+          if (cloudMode) await window.SDBillCloud.upsertInvoice(item);
+          if (db && !cloudMode) await request(store('readwrite').put(item));
+          count++;
+        } catch (error) {
+          failures.push(`${item.invoiceNumber}: ${error.message}`);
+        }
       }
       await loadCache();
       refreshHistory();
-      status(`Imported ${count} receipts into local vault.`);
-      notify(`Imported ${count} receipts`);
+      status(`Imported ${count} receipts${cloudMode ? ' to your cloud vault' : ' locally'}${failures.length ? `; ${failures.length} skipped or failed` : ''}.`);
+      notify(failures.length ? `Imported ${count}; ${failures.length} need attention` : `Imported ${count} receipts`, failures.length > 0);
     } catch (e) {
       status('Import failed: ' + e.message, true);
       notify('Import failed', true);
@@ -1032,6 +1309,207 @@
       return true;
     } catch (_) {
       return false;
+    }
+  }
+
+  function isMeaningfulDraft(data) {
+    return Boolean(
+      data?.clientName?.trim() ||
+      data?.projectName?.trim() ||
+      data?.features?.some(feature => feature.title?.trim() || feature.price > 0)
+    );
+  }
+
+  async function initializeCloudWorkspace(profile) {
+    cloudMode = true;
+    currentBrand = window.SDBillCloud.brandSnapshot(profile);
+    const user = window.SDBillCloud.currentUser();
+    if (!user) throw new Error('You are no longer signed in.');
+    await loadCache(user.id);
+    const allDrafts = await window.SDBillCloud.fetchDrafts(user.id);
+    const autosaveId = `${CLOUD_AUTOSAVE_PREFIX}${user.id}`;
+    const cloudAutosave = allDrafts.find(draft => draft.draftId === autosaveId);
+    let localDraftBackup = null;
+    try {
+      const backup = JSON.parse(localStorage.getItem(`${CLOUD_DRAFTS_KEY_PREFIX}${user.id}`) || 'null');
+      if (backup?.accountId === user.id) localDraftBackup = backup;
+    } catch (error) {
+      status(`Could not read the local draft sync backup: ${error.message}`, true);
+    }
+    cloudDeletedDraftIds = new Set(
+      (localDraftBackup?.deletedIds || []).filter(id => typeof id === 'string')
+    );
+    const remoteDrafts = new Map(allDrafts.map(draft => [draft.draftId, draft]));
+    for (const draftId of [...cloudDeletedDraftIds]) {
+      try {
+        await window.SDBillCloud.deleteDraft(draftId, user.id);
+        cloudDeletedDraftIds.delete(draftId);
+        remoteDrafts.delete(draftId);
+      } catch (error) {
+        status(`Draft deletion is pending cloud sync: ${error.message}`, true);
+      }
+    }
+    for (const draft of localDraftBackup?.drafts || []) {
+      if (cloudDeletedDraftIds.has(draft.draftId)) continue;
+      const remote = remoteDrafts.get(draft.draftId);
+      if (!remote || Date.parse(draft.savedAt) > Date.parse(remote.savedAt)) {
+        try {
+          await window.SDBillCloud.upsertDraft(draft, user.id);
+          remoteDrafts.set(draft.draftId, draft);
+          cloudDeletedDraftIds.delete(draft.draftId);
+        } catch (error) {
+          status(`Draft is available locally, but cloud sync failed: ${error.message}`, true);
+          remoteDrafts.set(draft.draftId, draft);
+        }
+      }
+    }
+    const syncedDrafts = [...remoteDrafts.values()];
+    let localAutosave = null;
+    try {
+      localAutosave = JSON.parse(localStorage.getItem(`${CLOUD_AUTOSAVE_KEY_PREFIX}${user.id}`) || 'null');
+    } catch (error) {
+      status(`Could not read the local cloud-sync backup: ${error.message}`, true);
+    }
+    cloudDrafts = syncedDrafts.filter(draft =>
+      draft.draftId !== autosaveId && !cloudDeletedDraftIds.has(draft.draftId)
+    );
+    try { saveCloudDraftBackup(user.id); } catch (error) {
+      status(`Could not save the local draft sync backup: ${error.message}`, true);
+    }
+    updateDraftsBadge(cloudDrafts.length);
+
+    if (initializedCloudUserId !== user.id) {
+      initializedCloudUserId = user.id;
+      const localIsNewer = localAutosave?.accountId === user.id &&
+        isMeaningfulDraft(localAutosave.data) &&
+        (!cloudAutosave || Date.parse(localAutosave.savedAt) > Date.parse(cloudAutosave.savedAt));
+      const savedAutosave = localIsNewer
+        ? {
+            draftId: autosaveId,
+            savedAt: localAutosave.savedAt,
+            sourceId: localAutosave.currentId || null,
+            data: localAutosave.data
+          }
+        : cloudAutosave;
+      if (savedAutosave && isMeaningfulDraft(savedAutosave.data)) {
+        activeDraftId = null;
+        const source = savedAutosave.sourceId
+          ? cachedBills.find(invoice => invoice.invoiceNumber === savedAutosave.sourceId)
+          : null;
+        const restored = source
+          ? { ...source, ...savedAutosave.data, brand: savedAutosave.data.brand || source.brand }
+          : savedAutosave.data;
+        fill(restored, {
+          loadedId: savedAutosave.sourceId || null,
+          dirty: true
+        });
+        if (cloudAutosave) {
+          try { localStorage.removeItem(`${CLOUD_AUTOSAVE_KEY_PREFIX}${user.id}`); } catch (_) { /* noop */ }
+        }
+        status('Restored your cloud autosave.');
+      } else {
+        resetToNewInvoice();
+        status('Cloud vault ready.');
+      }
+    } else if (!currentId && !isDirty) {
+      currentBrand = window.SDBillCloud.brandSnapshot(profile);
+      render();
+    }
+
+    window.SDBillCloud.setSyncStatus('CLOUD VAULT', 'ready');
+    if (!$('savedBills').hidden) refreshHistory();
+    applyZoom(window.innerWidth < 1200 ? 0.75 : 0.9);
+  }
+
+  function publicVerificationSummary(title, message, result, valid = false) {
+    $('publicVerifyTitle').textContent = title;
+    const content = $('publicVerifyContent');
+    const state = valid ? 'valid' : 'invalid';
+    const summary = result?.found
+      ? `<dl>
+          <dt>Invoice</dt><dd>${esc(result.invoiceNumber || '—')}</dd>
+          <dt>Status</dt><dd>${esc(result.docStatus || '—')}</dd>
+          <dt>Total</dt><dd>${esc(formatMoney(result.grandTotal, result.currency || 'INR'))}</dd>
+          <dt>Integrity hash</dt><dd>${esc(result.integrityHash || '—')}</dd>
+          ${result.exportedAt ? `<dt>Exported</dt><dd>${esc(new Date(result.exportedAt).toLocaleString())}</dd>` : ''}
+        </dl>`
+      : '';
+    content.innerHTML = `<div class="public-verify-result ${state}"><strong>${esc(message)}</strong>${summary}</div>`;
+  }
+
+  function renderVerifiedPayload(payload) {
+    const rows = [
+      ['Invoice', payload.invoiceNumber],
+      ['Client', payload.clientName],
+      ['Organization', payload.clientOrg],
+      ['Contact', payload.clientContact],
+      ['PAN / GST', payload.clientTax],
+      ['Project', payload.projectName],
+      ['Issue date', payload.invoiceDate],
+      ['Due date', payload.dueDate],
+      ['Payment status', payload.docStatus],
+      ['Subtotal', formatMoney(payload.subtotal, payload.currency)],
+      ['Discount', formatMoney(payload.discountAmount, payload.currency)],
+      ['Tax', formatMoney(payload.taxAmount, payload.currency)],
+      ['Total', formatMoney(payload.grandTotal, payload.currency)],
+      ['Consultancy note', payload.consultancyNote],
+      ['Payment details', payload.paymentNote]
+    ];
+    const details = rows.map(([label, value]) =>
+      `<dt>${esc(label)}</dt><dd>${esc(value || '—')}</dd>`
+    ).join('');
+    const features = (payload.features || []).map(feature =>
+      `<li><strong>${esc(feature.title || 'Untitled item')}</strong> · ${esc(formatMoney(feature.price, payload.currency))}${feature.deliveryDate ? ` · ${esc(feature.deliveryDate)}` : ''}${feature.description ? `<br>${esc(feature.description)}` : ''}</li>`
+    ).join('');
+    return `<dl>${details}</dl>${features ? `<h2>Items</h2><ul class="public-invoice-items">${features}</ul>` : ''}`;
+  }
+
+  async function showPublicVerification() {
+    document.querySelector('.app').hidden = true;
+    $('authGate').hidden = true;
+    $('settingsModal').hidden = true;
+    $('publicVerification').hidden = false;
+    document.body.classList.add('public-verification-mode');
+    if (!await window.SDBillCloud.initialize()) {
+      publicVerificationSummary('Setup unavailable', 'Public verification is not configured yet.', null);
+      return;
+    }
+
+    const params = new URLSearchParams(location.search);
+    try {
+      const result = await window.SDBillCloud.verifyPublic(
+        params.get('verify'),
+        params.get('code'),
+        params.get('hash')
+      );
+      if (!result?.found) {
+        publicVerificationSummary('Invoice not found', 'No saved invoice matches this verification link.', result);
+        return;
+      }
+      if (result.exportFound === false) {
+        publicVerificationSummary('Export snapshot not found', 'This exported PDF hash is not in the verification history.', result);
+        return;
+      }
+      if (!result.authorizedDetail || !result.payload) {
+        publicVerificationSummary(
+          'Invoice found · details protected',
+          'The summary is shown below. A valid verification code is required to reveal invoice details.',
+          result
+        );
+        return;
+      }
+
+      const computedHash = await hash(result.payload, Number(result.hashVersion));
+      const valid = computedHash === result.integrityHash;
+      $('publicVerifyTitle').textContent = valid ? 'VERIFIED · AUTHENTIC' : 'INTEGRITY CHECK FAILED';
+      $('publicVerifyContent').innerHTML = `
+        <div class="public-verify-result ${valid ? 'valid' : 'invalid'}">
+          <strong>${valid ? 'The saved invoice matches its SHA-256 integrity hash.' : 'The invoice data does not match its stored hash.'}</strong>
+          ${renderVerifiedPayload(result.payload)}
+          <dl><dt>SHA-256</dt><dd>${esc(result.integrityHash)}</dd></dl>
+        </div>`;
+    } catch (error) {
+      publicVerificationSummary('Could not verify invoice', error.message, null);
     }
   }
 
@@ -1183,18 +1661,23 @@
   $('signatureImage').addEventListener('load', () => $('signatureImage').parentElement.classList.remove('fallback'));
 
   (async () => {
+    bind();
+    updateDraftsBadge();
     try {
       db = await openDB();
-      bind();
-      updateDraftsBadge();
-      await loadCache();
-      if (!restoreAutosaveIfPresent()) resetToNewInvoice();
-      applyZoom(window.innerWidth < 1200 ? 0.75 : 0.9);
     } catch (e) {
-      bind();
-      updateDraftsBadge();
-      if (!restoreAutosaveIfPresent()) resetToNewInvoice();
       status('Could not open local database: ' + e.message, true);
+    }
+
+    if (new URLSearchParams(location.search).has('verify')) {
+      await showPublicVerification();
+      return;
+    }
+
+    try {
+      await window.SDBillCloud.start(initializeCloudWorkspace);
+    } catch (error) {
+      status(`Could not start the cloud vault: ${error.message}`, true);
     }
   })();
 })();

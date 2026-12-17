@@ -3,6 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="referrer" content="no-referrer">
   <meta name="theme-color" content="#070b14">
   <title>SD-Bill | SD-Dev Consultancy</title>
   <link rel="icon" type="image/png" href="./logo-mark.png">
@@ -11,6 +12,9 @@
   <link href="https://fonts.googleapis.com/css2?family=DM+Mono:wght@400;500&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="style.css">
   <script src="https://cdnjs.cloudflare.com/ajax/libs/html2pdf.js/0.10.1/html2pdf.bundle.min.js" defer></script>
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2" defer></script>
+  <script src="supabase-config.js" defer></script>
+  <script src="cloud.js" defer></script>
   <script src="script.js" defer></script>
 </head>
 <body>
@@ -31,7 +35,7 @@
               <i class="dirty-dot" id="dirtyDot" hidden></i>
               <span id="modeText">NEW DRAFT</span>
             </span>
-            <span class="local" title="Stored locally in IndexedDB"><i></i> LOCAL VAULT</span>
+            <button class="local" id="accountPill" type="button" title="Account and cloud sync status"><i></i><span>ACCOUNT</span></button>
           </div>
         </header>
 
@@ -219,7 +223,7 @@
           <span class="sec-num">05</span>
           <div>
             <b>Receipt vault</b>
-            <small>Retrieve &amp; SHA-256 verify local receipts</small>
+            <small>Retrieve &amp; verify saved receipts</small>
           </div>
         </div>
         <div class="search">
@@ -251,12 +255,12 @@
           </div>
           <div id="history" class="history"></div>
         </div>
-        <p id="status" class="status" aria-live="polite">Invoices are stored locally in IndexedDB.</p>
+        <p id="status" class="status" aria-live="polite">Sign in to use your cloud vault.</p>
       </section>
 
       <footer class="editor-footer">
         <span>SD-DEV CONSULTANCY</span>
-        <span>SHA-256 LOCAL VAULT</span>
+        <span>SECURE CLOUD VAULT</span>
       </footer>
     </aside>
 
@@ -289,9 +293,9 @@
 
           <header class="paper-head">
             <div class="paper-brand">
-              <img class="paper-logo" src="./logo-mark.png" alt="SD-Dev logo">
+              <img class="paper-logo" id="pLogo" src="./logo-mark.png" alt="SD-Dev logo">
               <div>
-                <h2>SD-Dev Consultancy</h2>
+                <h2 id="pBrandName">SD-Dev Consultancy</h2>
                 <p>SOFTWARE · DESIGN · DIGITAL SOLUTIONS</p>
               </div>
             </div>
@@ -372,13 +376,18 @@
               </div>
               <div class="signature-line"></div>
               <b>Authorized Consultant</b>
-              <small>SD-Dev Consultancy</small>
+              <small id="pBrandFooterName">SD-Dev Consultancy</small>
             </div>
           </footer>
 
           <div class="paper-id">
-            <span>SD-DEV CONSULTANCY · OFFICIAL PROJECT RECEIPT</span>
+            <span id="pPaperIdLabel">SD-DEV CONSULTANCY · OFFICIAL PROJECT RECEIPT</span>
             <span id="pFooterNumber">—</span>
+          </div>
+          <div class="paper-verification" id="paperVerification" hidden>
+            <span>VERIFY THIS EXPORTED RECEIPT</span>
+            <a id="paperVerifyLink"></a>
+            <code id="paperVerifyHash"></code>
           </div>
         </article>
       </div>
@@ -426,7 +435,7 @@
         </div>
         <div>
           <h3 id="unsavedTitle">Save current invoice to drafts?</h3>
-          <p id="unsavedDesc">You have filled details that haven’t been saved to the vault yet. Save them as a local draft or discard them.</p>
+          <p id="unsavedDesc">You have filled details that haven’t been saved to the vault yet. Save them as a draft or discard them.</p>
         </div>
       </div>
       <div class="modal-summary" id="unsavedSummary"></div>
@@ -448,7 +457,7 @@
           </div>
           <div>
             <h3 id="draftsModalTitle">Saved Drafts</h3>
-            <p>Quick-save snapshots stored in your browser’s local storage.</p>
+            <p>Drafts are saved to your account and available across your devices.</p>
           </div>
         </div>
         <button class="icon-btn modal-close" id="closeDraftsBtn" type="button" aria-label="Close drafts">×</button>
@@ -462,5 +471,91 @@
   </div>
 
   <div class="toast" id="toast" role="status" aria-live="polite"></div>
+
+  <button class="settings-fab" id="settingsBtn" type="button" aria-label="Settings" title="Account settings" hidden>
+    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 8.2a3.8 3.8 0 1 0 0 7.6 3.8 3.8 0 0 0 0-7.6Zm9 4.8v-2l-2.1-.6a7.3 7.3 0 0 0-.7-1.6l1.1-1.9-1.4-1.4-1.9 1.1a7.3 7.3 0 0 0-1.6-.7L13.8 4h-2l-.6 2.1a7.3 7.3 0 0 0-1.6.7L7.7 5.7 6.3 7.1l1.1 1.9a7.3 7.3 0 0 0-.7 1.6L4.6 11.2v2l2.1.6a7.3 7.3 0 0 0 .7 1.6l-1.1 1.9 1.4 1.4 1.9-1.1a7.3 7.3 0 0 0 1.6.7l.6 2.1h2l.6-2.1a7.3 7.3 0 0 0 1.6-.7l1.9 1.1 1.4-1.4-1.1-1.9a7.3 7.3 0 0 0 .7-1.6L21 13Z"/></svg>
+  </button>
+
+  <div class="auth-gate" id="authGate">
+    <section class="auth-card" role="dialog" aria-modal="true" aria-labelledby="authTitle">
+      <div class="auth-brand"><img src="./logo-mark.png" alt=""><span>SD-BILL</span></div>
+      <p class="eyebrow">YOUR SECURE WORKSPACE</p>
+      <h1 id="authTitle">Sign in to your cloud vault</h1>
+      <p class="auth-copy">Your invoices and drafts stay with your account and are available across your devices.</p>
+      <div class="auth-tabs" role="tablist">
+        <button id="loginTab" type="button" role="tab">Sign in</button>
+        <button id="signupTab" type="button" role="tab">Create account</button>
+      </div>
+      <form id="loginForm" class="auth-form">
+        <label>Email<input id="loginEmail" type="email" autocomplete="email" required></label>
+        <label>Password<input id="loginPassword" type="password" autocomplete="current-password" required></label>
+        <button class="btn primary" type="submit">Sign in</button>
+        <button class="auth-link" id="forgotPasswordBtn" type="button">Forgot password?</button>
+      </form>
+      <form id="signupForm" class="auth-form" hidden>
+        <label>Company name <span class="required-mark">required · shown on invoices</span><input id="signupCompany" autocomplete="organization" maxlength="160" required></label>
+        <label>Email<input id="signupEmail" type="email" autocomplete="email" required></label>
+        <label>Password <span class="opt-tag">8+ characters</span><input id="signupPassword" type="password" autocomplete="new-password" minlength="8" required></label>
+        <label>Logo <span class="opt-tag">optional · PNG/JPG/WebP, 5 MB max</span><input id="signupLogo" type="file" accept="image/png,image/jpeg,image/webp"></label>
+        <label>Signature <span class="opt-tag">optional · PNG/JPG/WebP, 5 MB max</span><input id="signupSignature" type="file" accept="image/png,image/jpeg,image/webp"></label>
+        <button class="btn primary" type="submit">Create account</button>
+      </form>
+      <form id="passwordUpdateForm" class="auth-form" hidden>
+        <label>New password<input id="recoveryPassword" type="password" autocomplete="new-password" minlength="8" required></label>
+        <label>Confirm password<input id="recoveryPasswordConfirm" type="password" autocomplete="new-password" minlength="8" required></label>
+        <button class="btn primary" type="submit">Update password</button>
+      </form>
+      <div class="auth-message" id="authMessage" role="status" aria-live="polite"></div>
+      <section class="pending-profile" id="pendingProfile" hidden>
+        <h2>Finish your profile</h2>
+        <p>Your account is awaiting admin approval. You can update your company name and add an optional logo or signature here.</p>
+        <form id="pendingProfileForm" class="auth-form">
+          <label>Company name <span class="required-mark">required · shown on invoices</span><input id="pendingCompany" autocomplete="organization" maxlength="160" required></label>
+          <label>Logo <input id="pendingLogo" type="file" accept="image/png,image/jpeg,image/webp"></label>
+          <label>Signature <input id="pendingSignature" type="file" accept="image/png,image/jpeg,image/webp"></label>
+          <button class="btn secondary" type="submit">Save profile</button>
+        </form>
+      </section>
+      <button class="auth-link signout-link" id="gateSignOutBtn" type="button" hidden>Sign out</button>
+    </section>
+  </div>
+
+  <div class="settings-backdrop" id="settingsModal" hidden>
+    <section class="settings-card" role="dialog" aria-modal="true" aria-labelledby="settingsTitle">
+      <header class="settings-header">
+        <div><p class="eyebrow">ACCOUNT &amp; BRANDING</p><h2 id="settingsTitle">Settings</h2></div>
+        <button class="icon-btn" id="closeSettingsBtn" type="button" aria-label="Close settings">×</button>
+      </header>
+      <p class="settings-email" id="settingsEmail"></p>
+      <form id="settingsForm" class="settings-form">
+        <label>Company name <span class="required-mark">required · shown on new invoices</span><input id="settingsCompany" autocomplete="organization" maxlength="160" required></label>
+        <label>Company logo <span class="opt-tag">optional · PNG/JPG/WebP, 5 MB max</span><input id="settingsLogo" type="file" accept="image/png,image/jpeg,image/webp"></label>
+        <button class="text-action" id="removeLogoBtn" type="button">Remove logo</button>
+        <label>Signature image <span class="opt-tag">optional · PNG/JPG/WebP, 5 MB max</span><input id="settingsSignature" type="file" accept="image/png,image/jpeg,image/webp"></label>
+        <button class="text-action" id="removeSignatureBtn" type="button">Remove signature</button>
+        <p class="settings-note">Branding changes apply to new invoices only. Existing invoices keep their saved branding.</p>
+        <button class="btn primary" type="submit">Save settings</button>
+      </form>
+      <div class="settings-actions">
+        <button class="btn secondary" id="ownResetPasswordBtn" type="button">Email me a password reset link</button>
+        <button class="btn ghost" id="settingsSignOutBtn" type="button">Log out</button>
+      </div>
+      <section class="admin-panel" id="adminPanel" hidden>
+        <div class="admin-heading"><div><p class="eyebrow">ADMIN</p><h3>Registered accounts</h3></div><button class="btn secondary mini-btn" id="refreshUsersBtn" type="button">Refresh</button></div>
+        <div id="adminUsers" class="admin-users"></div>
+      </section>
+      <p class="settings-message" id="settingsMessage" role="status" aria-live="polite"></p>
+    </section>
+  </div>
+
+  <main class="public-verification" id="publicVerification" hidden>
+    <section class="public-verify-card">
+      <div class="auth-brand"><img src="./logo-mark.png" alt=""><span>SD-BILL VERIFICATION</span></div>
+      <p class="eyebrow">INVOICE AUTHENTICITY CHECK</p>
+      <h1 id="publicVerifyTitle">Checking invoice…</h1>
+      <div id="publicVerifyContent" aria-live="polite"></div>
+      <a class="btn secondary" href="./">Open SD-Bill</a>
+    </section>
+  </main>
 </body>
 </html>
