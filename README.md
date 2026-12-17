@@ -16,9 +16,11 @@ Then open <http://localhost:8000>. A modern browser and an internet connection a
 
 - Create invoices with client, organization, contact, tax, project, and line-item details.
 - Set INR or USD currency, payment status, discount, and tax; choose whether GST is included.
+- In partial-payment mode, mark individual services as paid and see paid and remaining totals in the exported PDF.
 - Tax appears on the invoice only when enabled and a nonzero tax amount is calculated.
 - Save, retrieve, filter, and verify saved invoices using a SHA-256 integrity hash.
 - Save an invoice automatically when exporting it as a PDF.
+- On mobile, export the PDF to view the invoice; saved receipts can be loaded later for editing.
 
 ## Data and privacy
 

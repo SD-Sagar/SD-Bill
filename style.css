@@ -317,6 +317,9 @@ input::placeholder { color: #566682; }
   font: 8.5px 'DM Mono', monospace;
   letter-spacing: 0.6px;
 }
+.feature-paid-toggle { display: none !important; color: #a7f3d0 !important; cursor: pointer; }
+.partial-mode .feature-paid-toggle { display: flex !important; }
+.feature-paid-toggle input { width: 15px; height: 15px; margin: 0; accent-color: var(--green); }
 .f-date { width: 114px; font: 10px 'DM Mono', monospace !important; color: #cbd5e1 !important; }
 .price input {
   width: 88px;
@@ -519,6 +522,7 @@ input::placeholder { color: #566682; }
 
 .paper-title h1 { font-size: 30px; font-weight: 800; letter-spacing: 1.5px; margin: 5px 0 2px; color: #0f172a; }
 .paper-title b { font: 500 10.5px 'DM Mono', monospace; color: #475569; }
+.mobile-preview-note { display: none; }
 
 .rule { height: 1px; background: #e2e8f0; margin: 26px 0 24px; }
 
@@ -556,6 +560,8 @@ input::placeholder { color: #566682; }
   font: 500 8.5px 'DM Mono', monospace;
   letter-spacing: 0.9px;
 }
+.receipt-table.partial-mode .table-head,
+.receipt-table.partial-mode .p-item { grid-template-columns: minmax(0, 1fr) 88px 82px 100px; }
 .table-head span:last-child { text-align: right; }
 
 .p-item {
@@ -570,6 +576,8 @@ input::placeholder { color: #566682; }
 .p-item strong { font-size: 11px; font-weight: 700; color: #0f172a; }
 .p-item p { font-size: 9.5px; line-height: 1.5; color: #64748b; margin: 3px 0 0; white-space: pre-wrap; }
 .p-date { font: 9.5px 'DM Mono', monospace; color: #64748b; }
+.p-payment { font: 700 8px 'DM Mono', monospace; letter-spacing: 0.4px; color: #b45309; }
+.p-payment.paid { color: #047857; }
 .p-price { text-align: right; font: 500 11px 'DM Mono', monospace; color: #0f172a; font-variant-numeric: tabular-nums; }
 
 .paper-bottom-area { align-items: flex-start; gap: 30px; margin-top: 26px; }
@@ -605,6 +613,10 @@ input::placeholder { color: #566682; }
   letter-spacing: 0.5px;
 }
 .paper-totals .grand b { font-size: 15px; color: #38bdf8; }
+.paper-totals .partial-total { border-top: 1px solid #e2e8f0; margin-top: 4px; padding-top: 9px; color: #047857; font-weight: 700; }
+.paper-totals .partial-total b { color: #047857; }
+.paper-totals .partial-total.remaining { color: #b45309; }
+.paper-totals .partial-total.remaining b { color: #b45309; }
 .paper-totals small { display: block; text-align: right; color: #64748b; font-size: 8.5px; margin-top: 7px; font-family: 'DM Mono', monospace; }
 
 .paper-footer {
@@ -671,9 +683,27 @@ input::placeholder { color: #566682; }
 @media (max-width: 780px) {
   .app { display: flex; flex-direction: column; height: auto; min-height: 100vh; overflow: visible; }
   .editor { width: 100%; height: auto; overflow: visible; border-right: 0; border-bottom: 1px solid var(--line); }
-  .preview { width: 100%; height: auto; min-height: 100vh; padding: 0 14px 20px; }
-  .preview-bar { height: auto; min-height: 60px; flex-wrap: wrap; gap: 8px; padding: 12px 0; }
-  .paper-stage { flex: initial; min-height: 70vh; justify-content: center; padding: 12px 0 24px; }
+  .preview { display: none; }
+  body.pdf-exporting .preview {
+    display: flex;
+    position: fixed;
+    top: 0;
+    left: -10000px;
+    width: 822px;
+    height: 1180px;
+    padding: 0 14px;
+  }
+  body.pdf-exporting .paper-stage { flex: 1; min-height: 0; }
+  .mobile-preview-note {
+    display: block;
+    margin: -10px 0 20px;
+    padding: 11px 13px;
+    border: 1px solid rgba(56, 189, 248, 0.24);
+    border-radius: 9px;
+    background: rgba(56, 189, 248, 0.07);
+    color: #bfdbfe;
+    font-size: 11px;
+  }
 }
 @media (max-width: 480px) {
   .editor { padding: 18px 16px; }
@@ -684,6 +714,7 @@ input::placeholder { color: #566682; }
   .wide { grid-column: auto; }
   .feature-foot { align-items: stretch; flex-direction: column; }
   .feature-foot label { justify-content: space-between; }
+  .feature-paid-toggle { flex-direction: row; justify-content: flex-start !important; }
   .f-date { width: 150px; }
   .price input { width: 115px; }
   .preview { padding-right: 10px; padding-left: 10px; }
@@ -715,4 +746,6 @@ input::placeholder { color: #566682; }
     print-color-adjust: exact;
   }
   .paper-id { left: 16mm !important; right: 16mm !important; bottom: 7mm !important; }
+  .receipt-table.partial-mode .table-head,
+  .receipt-table.partial-mode .p-item { grid-template-columns: minmax(0, 1fr) 88px 82px 100px !important; }
 }

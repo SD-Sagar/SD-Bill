@@ -46,7 +46,8 @@
       title: row.querySelector('.f-title').value.trim(),
       description: row.querySelector('.f-desc').value.trim(),
       deliveryDate: row.querySelector('.f-date').value,
-      price: number(row.querySelector('.f-price').value)
+      price: number(row.querySelector('.f-price').value),
+      paid: row.querySelector('.f-paid').checked
     }));
   }
 
@@ -56,13 +57,16 @@
     row.querySelector('.f-desc').value = item.description || '';
     row.querySelector('.f-date').value = item.deliveryDate || '';
     row.querySelector('.f-price').value = item.price ?? '';
+    row.querySelector('.f-paid').checked = Boolean(item.paid);
     row.querySelector('.symbol').textContent = currency().symbol;
     row.querySelector('.remove').onclick = () => {
       row.remove();
       if (!$('featureList').children.length) addFeature();
       render();
     };
-    row.querySelectorAll('input').forEach(el => el.addEventListener('input', render));
+    row.querySelectorAll('input').forEach(el => {
+      el.addEventListener(el.type === 'checkbox' ? 'change' : 'input', render);
+    });
     $('featureList').append(row);
     render();
   }
@@ -85,6 +89,11 @@
 
   function render() {
     const c = currency(), v = calculate();
+    const partial = $('docStatus').value === 'PARTIAL';
+    $('featureList').classList.toggle('partial-mode', partial);
+    $('pItems').parentElement.classList.toggle('partial-mode', partial);
+    $('pPaymentHead').classList.toggle('hide', !partial);
+    text('pAmountHead', partial ? 'TOTAL SHARE' : 'AMOUNT');
     document.querySelectorAll('.symbol').forEach(el => el.textContent = c.symbol);
 
     text('eSubtotal', amount(v.subtotal));
@@ -116,7 +125,8 @@
 
     const host = $('pItems');
     host.innerHTML = '';
-    v.features.forEach(f => {
+    const itemAmounts = allocateTotal(v.features, v.grand);
+    v.features.forEach((f, index) => {
       const row = document.createElement('div');
       row.className = 'p-item';
       row.innerHTML = `
@@ -125,8 +135,10 @@
           ${f.description ? `<p>${esc(f.description)}</p>` : ''}
         </div>
         <span class="p-date">${esc(f.deliveryDate || '—')}</span>
-        <span class="p-price">${amount(f.price)}</span>
+        <span class="p-payment ${f.paid ? 'paid' : 'remaining'}">${f.paid ? 'PAID' : 'REMAINING'}</span>
+        <span class="p-price">${amount(partial ? itemAmounts[index] / 100 : f.price)}</span>
       `;
+      row.querySelector('.p-payment').classList.toggle('hide', !partial);
       host.append(row);
     });
 
@@ -135,7 +147,35 @@
     text('pTaxAmount', amount(v.tax));
     $('pTaxAmountRow').classList.toggle('hide', v.tax <= 0);
     text('pGrand', amount(v.grand));
-    text('pWords', `${c.code} · TOTAL PAYABLE ${amount(v.grand)}`);
+    const paidCents = v.features.reduce((sum, feature, index) =>
+      sum + (feature.paid ? itemAmounts[index] : 0), 0);
+    const totalCents = Math.round(v.grand * 100);
+    const remainingCents = Math.max(0, totalCents - paidCents);
+    $('pPaidRow').classList.toggle('hide', !partial);
+    $('pRemainingRow').classList.toggle('hide', !partial);
+    text('pPaid', amount(paidCents / 100));
+    text('pRemaining', amount(remainingCents / 100));
+    text('pWords', partial
+      ? `${c.code} · ${amount(remainingCents / 100)} REMAINING`
+      : `${c.code} · TOTAL PAYABLE ${amount(v.grand)}`);
+  }
+
+  function allocateTotal(features, total) {
+    const totalCents = Math.round(total * 100);
+    const subtotal = features.reduce((sum, feature) => sum + feature.price, 0);
+    if (!subtotal || !totalCents) return features.map(() => 0);
+    const portions = features.map((feature, index) => {
+      const exact = totalCents * feature.price / subtotal;
+      return { index, cents: Math.floor(exact), fraction: exact - Math.floor(exact) };
+    });
+    let unallocated = totalCents - portions.reduce((sum, portion) => sum + portion.cents, 0);
+    portions.slice().sort((a, b) => b.fraction - a.fraction).forEach(portion => {
+      if (unallocated > 0) {
+        portions[portion.index].cents++;
+        unallocated--;
+      }
+    });
+    return portions.map(portion => portion.cents);
   }
 
   function applyZoom(scale) {
@@ -352,6 +392,7 @@
 
     if (window.html2pdf) {
       try {
+        if (window.innerWidth <= 780) document.body.classList.add('pdf-exporting');
         await html2pdf().set({
           margin: 0,
           filename: `${$('invoiceNumber').value || 'SD-Bill'}.pdf`,
@@ -363,6 +404,7 @@
       } catch (e) {
         status('PDF export failed: ' + e.message, true);
       } finally {
+        document.body.classList.remove('pdf-exporting');
         paper.style.transform = prevTransform;
         paper.style.marginBottom = prevMargin;
       }
@@ -374,7 +416,10 @@
   }
 
   function bind() {
-    fieldIds.forEach(id => $(id).addEventListener(id === 'includeTax' ? 'change' : 'input', render));
+    fieldIds.forEach(id => {
+      const field = $(id);
+      field.addEventListener(field.type === 'checkbox' || field.tagName === 'SELECT' ? 'change' : 'input', render);
+    });
     $('addFeature').onclick = () => addFeature();
     $('saveBtn').onclick = save;
     $('pdfBtn').onclick = exportPDF;

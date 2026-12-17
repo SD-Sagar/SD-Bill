@@ -47,6 +47,9 @@
           Save &amp; export PDF
         </button>
       </div>
+      <p class="mobile-preview-note">
+        Live preview is available on desktop only. Export the PDF to view it on this device. Save the invoice or load it later to continue editing.
+      </p>
 
       <!-- 01 -->
       <section class="section">
@@ -239,7 +242,8 @@
             <div class="table-head">
               <span>FEATURE & DELIVERABLE DESCRIPTION</span>
               <span>DELIVERY</span>
-              <span>AMOUNT</span>
+              <span id="pPaymentHead" class="hide">PAYMENT</span>
+              <span id="pAmountHead">AMOUNT</span>
             </div>
             <div id="pItems"></div>
           </section>
@@ -255,6 +259,8 @@
               <div><span>Discount</span><b id="pDiscount">−₹0.00</b></div>
               <div id="pTaxAmountRow"><span>Tax / GST</span><b id="pTaxAmount">₹0.00</b></div>
               <div class="grand"><span>GRAND TOTAL</span><b id="pGrand">₹0.00</b></div>
+              <div id="pPaidRow" class="partial-total hide"><span>PAID SERVICES</span><b id="pPaid">₹0.00</b></div>
+              <div id="pRemainingRow" class="partial-total remaining hide"><span>REMAINING BALANCE</span><b id="pRemaining">₹0.00</b></div>
               <small id="pWords">Amount payable</small>
             </div>
           </section>
@@ -293,6 +299,7 @@
       <input class="f-desc" placeholder="Short scope description (optional)" aria-label="Feature description">
       <div class="feature-foot">
         <label>DELIVERY<input class="f-date" type="date"></label>
+        <label class="feature-paid-toggle"><input class="f-paid" type="checkbox" aria-label="Mark this service as paid"><span>PAID</span></label>
         <label class="price">PRICE <span class="symbol">₹</span><input class="f-price" type="number" min="0" step="0.01"></label>
       </div>
     </div>
