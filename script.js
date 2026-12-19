@@ -602,9 +602,11 @@
     const invNum = $('pNumber').textContent || '—';
     const client = $('pClient').textContent || 'Client name';
     const partial = $('docStatus').value === 'PARTIAL';
+    const showWatermark = !window.SDBillCloud?.currentProfile?.()?.is_admin;
 
     el.innerHTML = `
       <div class="paper-accent"></div>
+      ${showWatermark ? '<img class="paper-watermark" src="./logo-mark.png" alt="" aria-hidden="true">' : ''}
       <div class="paper-cont-head">
         <div class="paper-cont-brand">
           <img src="${esc(logoSrc)}" alt="">
@@ -949,6 +951,10 @@
     const logoImg = $('pLogo');
     setImgWithCors(logoImg, brand.logoUrl || './logo-mark.png');
     logoImg.alt = `${companyName} logo`;
+    const watermark = $('pWatermark');
+    if (watermark) {
+      watermark.hidden = Boolean(window.SDBillCloud?.currentProfile?.()?.is_admin);
+    }
     const signatureImage = $('signatureImage');
     const signatureLabel = $('signatureWrap').querySelector('span');
     if (brand.signatureUrl) {

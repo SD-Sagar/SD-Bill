@@ -982,8 +982,26 @@ input[type="date"] { color-scheme: dark; font-family: 'DM Mono', monospace; font
   position: absolute;
   top: 0; left: 0; right: 0;
   height: 8px;
+  z-index: 2;
   background: linear-gradient(90deg, #0f172a 0%, #4f46e5 55%, #0284c7 100%);
 }
+.paper > :not(.paper-accent):not(.paper-watermark) { position: relative; z-index: 1; }
+.paper-watermark {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  width: 430px;
+  height: 430px;
+  object-fit: contain;
+  opacity: 0.065;
+  pointer-events: none;
+  user-select: none;
+  z-index: 0;
+  -webkit-print-color-adjust: exact;
+  print-color-adjust: exact;
+}
+.paper-watermark[hidden] { display: none !important; }
 
 .paper-brand { justify-content: flex-start; gap: 14px; }
 .paper-logo {
@@ -1069,7 +1087,7 @@ input[type="date"] { color-scheme: dark; font-family: 'DM Mono', monospace; font
   align-items: start;
   break-inside: avoid;
 }
-.p-item:nth-child(even) { background: #fafbfd; }
+.p-item:nth-child(even) { background: rgba(248, 250, 252, 0.65); }
 .p-title-wrap { display: flex; align-items: baseline; gap: 8px; min-width: 0; }
 .p-num { font: 500 9px 'DM Mono', monospace; color: #94a3b8; flex-shrink: 0; }
 .p-item strong { font-size: 11px; font-weight: 700; color: #0f172a; overflow-wrap: anywhere; }
