@@ -9,7 +9,12 @@
   const CLOUD_DRAFTS_KEY_PREFIX = 'sd-bill-cloud-drafts-v1-';
   const CLOUD_AUTOSAVE_KEY_PREFIX = 'sd-bill-cloud-autosave-v1-';
   const CLOUD_AUTOSAVE_PREFIX = 'autosave-';
-  const DEFAULT_NOTE = 'Thank you for partnering with SD-Dev Consultancy. All listed deliverables and feature milestones have been executed to specification.';
+  const defaultNoteFor = brand => {
+    const name = brand?.companyName?.trim();
+    return name
+      ? `Thank you for partnering with ${name}. All listed deliverables and feature milestones have been executed to specification.`
+      : 'Thank you for partnering with us. All listed deliverables and feature milestones have been executed to specification.';
+  };
 
   const fieldIds = [
     'invoiceNumber', 'invoiceDate', 'dueDate', 'currency', 'docStatus',
@@ -592,7 +597,7 @@
   function createContinuationShell(pageIndex, totalPages, compact) {
     const el = document.createElement('article');
     el.className = `paper paper-continuation${compact ? ' paper-compact' : ''}`;
-    const brandName = $('pBrandName').textContent || 'SD-Dev Consultancy';
+    const brandName = $('pBrandName').textContent || 'Invoice Studio';
     const logoSrc = $('pLogo').getAttribute('src') || './logo-mark.png';
     const invNum = $('pNumber').textContent || '—';
     const client = $('pClient').textContent || 'Client name';
@@ -814,7 +819,7 @@
     text('pProject', $('projectName').value.trim() || 'Project name');
     text('pCurrency', `${c.code} · ${c.symbol}`);
 
-    const noteVal = $('consultancyNote').value.trim() || DEFAULT_NOTE;
+    const noteVal = $('consultancyNote').value.trim() || defaultNoteFor(currentBrand);
     text('pConsultancyNote', noteVal);
     const payNote = $('paymentNote').value.trim();
     $('pPaymentNoteBox').classList.toggle('hide', !payNote);
@@ -934,10 +939,13 @@
 
   function applyBrand(brand) {
     if (!brand) return;
-    const companyName = brand.companyName || 'SD-Dev Consultancy';
+    const companyName = brand.companyName?.trim() || 'Invoice Studio';
     $('pBrandName').textContent = companyName;
     $('pBrandFooterName').textContent = companyName;
     $('pPaperIdLabel').textContent = `${companyName.toUpperCase()} · OFFICIAL PROJECT RECEIPT`;
+    document.title = `SD-Bill | ${companyName}`;
+    if ($('studioBrandTag')) $('studioBrandTag').textContent = companyName.toUpperCase();
+    if ($('editorFooterBrand')) $('editorFooterBrand').textContent = companyName.toUpperCase();
     const logoImg = $('pLogo');
     setImgWithCors(logoImg, brand.logoUrl || './logo-mark.png');
     logoImg.alt = `${companyName} logo`;
@@ -1806,6 +1814,7 @@
 
   function renderVerifiedPayload(payload) {
     const rows = [
+      ['Issued by', payload.brand?.companyName],
       ['Invoice', payload.invoiceNumber],
       ['Client', payload.clientName],
       ['Organization', payload.clientOrg],

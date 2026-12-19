@@ -142,7 +142,7 @@
 
   function brandSnapshot(profile = currentProfile) {
     return {
-      companyName: profile?.company_name?.trim() || 'SD-Dev Consultancy',
+      companyName: profile?.company_name?.trim() || 'Invoice Studio',
       logoUrl: profile?.logo_url || './logo-mark.png',
       signatureUrl: profile?.signature_url || ''
     };
