@@ -5,6 +5,7 @@
   const DB_NAME = 'sd-bill-local', STORE = 'invoices', DB_VERSION = 1;
   const DRAFT_KEY = 'sd-bill-draft-v1';
   const DRAFTS_KEY = 'sd-bill-drafts-v1';
+  const DENSITY_KEY = 'sd-bill-density-v1';
   const CLOUD_DRAFTS_KEY_PREFIX = 'sd-bill-cloud-drafts-v1-';
   const CLOUD_AUTOSAVE_KEY_PREFIX = 'sd-bill-cloud-autosave-v1-';
   const CLOUD_AUTOSAVE_PREFIX = 'autosave-';
@@ -24,6 +25,15 @@
   let toastTimer = null;
   let draftTimer = null;
   let currentZoom = 0.9;
+  let pdfDensity = (() => {
+    try {
+      const saved = localStorage.getItem(DENSITY_KEY);
+      return saved === 'normal' || saved === 'compact' ? saved : 'auto';
+    } catch (_) {
+      return 'auto';
+    }
+  })();
+  let activeVerifyUrl = '';
   let cachedBills = [];
   let cloudDrafts = [];
   let cloudDeletedDraftIds = new Set();
@@ -71,6 +81,66 @@
     const bytes = crypto.getRandomValues(new Uint8Array(8));
     return [...bytes].map(byte => byte.toString(16).padStart(2, '0')).join('').toUpperCase();
   };
+
+  const formatDisplayDate = iso => {
+    if (!iso) return '—';
+    const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(iso).trim());
+    if (!m) return String(iso);
+    const months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+    const mon = months[Number(m[2]) - 1];
+    return mon ? `${Number(m[3])} ${mon} ${m[1]}` : String(iso);
+  };
+
+  function integerToWords(n, indian = true) {
+    n = Math.floor(Math.max(0, Number(n) || 0));
+    if (n === 0) return 'ZERO';
+    const ones = ['', 'ONE', 'TWO', 'THREE', 'FOUR', 'FIVE', 'SIX', 'SEVEN', 'EIGHT', 'NINE',
+      'TEN', 'ELEVEN', 'TWELVE', 'THIRTEEN', 'FOURTEEN', 'FIFTEEN', 'SIXTEEN', 'SEVENTEEN', 'EIGHTEEN', 'NINETEEN'];
+    const tens = ['', '', 'TWENTY', 'THIRTY', 'FORTY', 'FIFTY', 'SIXTY', 'SEVENTY', 'EIGHTY', 'NINETY'];
+    const twoDigits = num => (num < 20 ? ones[num] : tens[Math.floor(num / 10)] + (num % 10 ? ' ' + ones[num % 10] : ''));
+    const threeDigits = num => {
+      const h = Math.floor(num / 100);
+      const rem = num % 100;
+      return (h ? ones[h] + ' HUNDRED' + (rem ? ' ' : '') : '') + (rem ? twoDigits(rem) : '');
+    };
+    if (indian) {
+      const parts = [];
+      const crore = Math.floor(n / 10000000);
+      n %= 10000000;
+      const lakh = Math.floor(n / 100000);
+      n %= 100000;
+      const thousand = Math.floor(n / 1000);
+      const rest = n % 1000;
+      if (crore) parts.push(`${integerToWords(crore, true)} CRORE`);
+      if (lakh) parts.push(`${twoDigits(lakh)} LAKH`);
+      if (thousand) parts.push(`${twoDigits(thousand)} THOUSAND`);
+      if (rest) parts.push(threeDigits(rest));
+      return parts.join(' ').trim();
+    }
+    const scales = ['', 'THOUSAND', 'MILLION', 'BILLION', 'TRILLION'];
+    const parts = [];
+    let scaleIdx = 0;
+    while (n > 0 && scaleIdx < scales.length) {
+      const chunk = n % 1000;
+      if (chunk) parts.unshift(threeDigits(chunk) + (scales[scaleIdx] ? ' ' + scales[scaleIdx] : ''));
+      n = Math.floor(n / 1000);
+      scaleIdx++;
+    }
+    return parts.join(' ').trim();
+  }
+
+  function amountToWords(value, code = 'INR') {
+    const cents = Math.round(Math.max(0, Number(value) || 0) * 100);
+    const whole = Math.floor(cents / 100);
+    const frac = cents % 100;
+    const isInr = code !== 'USD';
+    const major = isInr ? 'RUPEES' : 'DOLLARS';
+    const minor = isInr ? 'PAISE' : 'CENTS';
+    const wholeWords = integerToWords(whole, isInr);
+    if (!frac) return `${code} · ${wholeWords} ${major} ONLY`;
+    const fracWords = integerToWords(frac, isInr);
+    return `${code} · ${wholeWords} ${major} AND ${fracWords} ${minor} ONLY`;
+  }
 
   const relativeTime = iso => {
     const diffSec = Math.max(0, Math.floor((Date.now() - new Date(iso).getTime()) / 1000));
@@ -130,7 +200,7 @@
     } catch (_) { /* ignore storage quota errors */ }
     if (!cloudMode) return;
     draftTimer = setTimeout(() => {
-      if (window.SDBillCloud.currentUser()?.id !== accountId) return;
+      if (!isDirty || window.SDBillCloud.currentUser()?.id !== accountId) return;
       const entry = {
         draftId: `${CLOUD_AUTOSAVE_PREFIX}${accountId}`,
         savedAt: snapshot.savedAt,
@@ -138,6 +208,7 @@
         data: snapshot.data
       };
       window.SDBillCloud.upsertDraft(entry, accountId).catch(error => {
+        if (!isDirty || window.SDBillCloud.currentUser()?.id !== accountId) return;
         status(`Autosave is local, but cloud sync failed: ${error.message}`, true);
       });
     }, 350);
@@ -148,8 +219,8 @@
     const accountId = cloudMode ? window.SDBillCloud.currentUser()?.id : null;
     try { localStorage.removeItem(getAutosaveStorageKey(accountId)); } catch (_) { /* noop */ }
     if (cloudMode && accountId) {
-      window.SDBillCloud.deleteDraft(`${CLOUD_AUTOSAVE_PREFIX}${accountId}`, accountId).catch(error => {
-        status(`Could not clear the cloud autosave: ${error.message}`, true);
+      window.SDBillCloud.deleteDraft(`${CLOUD_AUTOSAVE_PREFIX}${accountId}`, accountId).catch(() => {
+        /* ignore background cleanup errors after save/reset */
       });
     }
   }
@@ -510,14 +581,196 @@
     return portions.map(portion => portion.cents);
   }
 
-  function updatePageFitBadge() {
+  function syncDensityControls() {
+    const host = $('densityControls');
+    if (!host) return;
+    host.querySelectorAll('button').forEach(btn => {
+      btn.classList.toggle('active', btn.dataset.density === pdfDensity);
+    });
+  }
+
+  function createContinuationShell(pageIndex, totalPages, compact) {
+    const el = document.createElement('article');
+    el.className = `paper paper-continuation${compact ? ' paper-compact' : ''}`;
+    const brandName = $('pBrandName').textContent || 'SD-Dev Consultancy';
+    const logoSrc = $('pLogo').getAttribute('src') || './logo-mark.png';
+    const invNum = $('pNumber').textContent || '—';
+    const client = $('pClient').textContent || 'Client name';
+    const partial = $('docStatus').value === 'PARTIAL';
+
+    el.innerHTML = `
+      <div class="paper-accent"></div>
+      <div class="paper-cont-head">
+        <div class="paper-cont-brand">
+          <img src="${esc(logoSrc)}" alt="">
+          <div>
+            <b>${esc(brandName)}</b>
+            <small>INVOICE CONTINUATION · ${esc(client)}</small>
+          </div>
+        </div>
+        <div class="paper-cont-meta">
+          <b>${esc(invNum)}</b>
+          <span>PAGE ${pageIndex + 1} OF ${totalPages}</span>
+        </div>
+      </div>
+      <section class="receipt-table${partial ? ' partial-mode' : ''}">
+        <div class="p-items-cont"></div>
+      </section>
+      <div class="paper-id">
+        <span>${esc($('pPaperIdLabel').textContent)}</span>
+        <span class="paper-id-right">
+          <span>PAGE ${pageIndex + 1} OF ${totalPages}</span>
+          <span>${esc(invNum)}</span>
+        </span>
+      </div>
+    `;
+    const headClone = $('invoicePaper').querySelector('.table-head').cloneNode(true);
+    headClone.querySelectorAll('[id]').forEach(node => node.removeAttribute('id'));
+    el.querySelector('.receipt-table').prepend(headClone);
+    const contImg = el.querySelector('.paper-cont-brand img');
+    if (contImg && /^https?:/i.test(logoSrc) && !logoSrc.startsWith(location.origin)) {
+      contImg.crossOrigin = 'anonymous';
+    }
+    return el;
+  }
+
+  function stripCloneIds(root) {
+    root.querySelectorAll('[id]').forEach(node => {
+      if (node.id === 'paperVerifyLink') node.setAttribute('data-verify-link', '1');
+      if (node.id === 'paperVerifyQr') node.setAttribute('data-verify-qr', '1');
+      node.removeAttribute('id');
+    });
+    return root;
+  }
+
+  function paginatePaper() {
+    const stack = $('paperStack');
     const paper = $('invoicePaper');
     const badge = $('pageFitBadge');
-    if (!paper || !badge) return;
-    const h = paper.scrollHeight;
-    const pages = Math.max(1, Math.ceil((h - 12) / 1123));
-    badge.classList.toggle('overflow', pages > 1);
-    badge.textContent = pages > 1 ? `MULTI-PAGE · ${pages} PAGES` : '1 PAGE · A4 FIT';
+    if (!stack || !paper) return 1;
+
+    // Reset previous pagination & scale so getBoundingClientRect() measures true 1:1 CSS pixels
+    stack.style.transform = 'none';
+    stack.style.marginBottom = '0';
+    stack.querySelectorAll('.paper-continuation').forEach(node => node.remove());
+    paper.classList.remove('is-paginated-first', 'paper-compact', 'is-measuring');
+    const items = [...$('pItems').querySelectorAll('.p-item')];
+    items.forEach(item => item.classList.remove('p-item-hidden'));
+    text('pFooterPage', '');
+
+    const previewEl = paper.closest('.preview');
+    if (previewEl && getComputedStyle(previewEl).display === 'none') {
+      return 1;
+    }
+
+    const A4_MAX = 1118;
+    paper.classList.add('is-measuring');
+    const compact = pdfDensity === 'compact' ||
+      (pdfDensity === 'auto' && paper.scrollHeight > A4_MAX && paper.scrollHeight <= 1280);
+    if (compact) paper.classList.add('paper-compact');
+
+    if (paper.scrollHeight <= A4_MAX) {
+      paper.classList.remove('is-measuring');
+      if (badge) {
+        badge.classList.remove('overflow');
+        badge.textContent = compact ? '1 PAGE · COMPACT' : '1 PAGE · A4 FIT';
+      }
+      return 1;
+    }
+
+    // Measure exact layout heights for multi-page splitting
+    const cs = getComputedStyle(paper);
+    const padBottom = parseFloat(cs.paddingBottom) || 24;
+    const itemHeights = items.map(el => el.getBoundingClientRect().height);
+    const page1ItemsTop = $('pItems').offsetTop;
+    const idBarHeight = (paper.querySelector('.paper-id')?.getBoundingClientRect().height || 26) + 14;
+    const bottomAreaEl = paper.querySelector('.paper-bottom-area');
+    const footerEl = paper.querySelector('.paper-footer');
+    const verifyEl = $('paperVerification');
+    const bottomBlockHeight =
+      (bottomAreaEl?.getBoundingClientRect().height || 0) + 26 +
+      (footerEl?.getBoundingClientRect().height || 0) + 24 +
+      (verifyEl && !verifyEl.hidden ? verifyEl.getBoundingClientRect().height + 12 : 0);
+
+    const page1RowBudget = Math.max(120, A4_MAX - page1ItemsTop - idBarHeight - padBottom);
+
+    // Probe continuation header height once in DOM
+    const probe = createContinuationShell(1, 2, compact);
+    probe.classList.add('is-measuring');
+    stack.append(probe);
+    const contItemsTop = probe.querySelector('.p-items-cont').offsetTop;
+    probe.remove();
+    const contRowBudget = Math.max(180, A4_MAX - contItemsTop - idBarHeight - padBottom);
+
+    const buckets = [[]];
+    let used = 0;
+    let limit = page1RowBudget;
+    items.forEach((_, idx) => {
+      const h = itemHeights[idx] || 48;
+      if (buckets[buckets.length - 1].length > 0 && used + h > limit) {
+        buckets.push([idx]);
+        used = h;
+        limit = contRowBudget;
+      } else {
+        buckets[buckets.length - 1].push(idx);
+        used += h;
+      }
+    });
+
+    const lastTop = buckets.length === 1 ? page1ItemsTop : contItemsTop;
+    const lastAvailable = A4_MAX - lastTop - idBarHeight - padBottom - used;
+    if (bottomBlockHeight > lastAvailable) {
+      const lastBucket = buckets[buckets.length - 1];
+      if (lastBucket.length > 1) {
+        const moved = lastBucket.pop();
+        buckets.push([moved]);
+      } else {
+        buckets.push([]);
+      }
+    }
+
+    const totalPages = buckets.length;
+    if (totalPages <= 1) {
+      paper.classList.remove('is-measuring');
+      if (badge) {
+        badge.classList.remove('overflow');
+        badge.textContent = compact ? '1 PAGE · COMPACT' : '1 PAGE · A4 FIT';
+      }
+      return 1;
+    }
+
+    const page1Set = new Set(buckets[0]);
+    items.forEach((el, idx) => {
+      if (!page1Set.has(idx)) el.classList.add('p-item-hidden');
+    });
+    paper.classList.add('is-paginated-first');
+    paper.classList.remove('is-measuring');
+    text('pFooterPage', `PAGE 1 OF ${totalPages}`);
+
+    for (let p = 1; p < totalPages; p++) {
+      const cont = createContinuationShell(p, totalPages, compact);
+      const contHost = cont.querySelector('.p-items-cont');
+      buckets[p].forEach(idx => {
+        const itemClone = items[idx].cloneNode(true);
+        itemClone.classList.remove('p-item-hidden');
+        contHost.append(itemClone);
+      });
+      if (p === totalPages - 1) {
+        const contIdBar = cont.querySelector('.paper-id');
+        if (bottomAreaEl) cont.insertBefore(stripCloneIds(bottomAreaEl.cloneNode(true)), contIdBar);
+        if (footerEl) cont.insertBefore(stripCloneIds(footerEl.cloneNode(true)), contIdBar);
+        if (verifyEl && !verifyEl.hidden) {
+          cont.append(stripCloneIds(verifyEl.cloneNode(true)));
+        }
+      }
+      stack.append(cont);
+    }
+
+    if (badge) {
+      badge.classList.add('overflow');
+      badge.textContent = `MULTI-PAGE · ${totalPages} PAGES`;
+    }
+    return totalPages;
   }
 
   function render() {
@@ -554,10 +807,10 @@
     $('pOrgRow').classList.toggle('hide', !$('clientOrg').value.trim());
     $('pTaxRow').classList.toggle('hide', !$('clientTax').value.trim());
 
-    text('pDate', $('invoiceDate').value || '—');
+    text('pDate', formatDisplayDate($('invoiceDate').value));
     const dueVal = $('dueDate').value;
     $('pDueRow').classList.toggle('hide', !dueVal);
-    text('pDue', dueVal || '—');
+    text('pDue', formatDisplayDate(dueVal));
     text('pProject', $('projectName').value.trim() || 'Project name');
     text('pCurrency', `${c.code} · ${c.symbol}`);
 
@@ -576,10 +829,13 @@
       row.className = 'p-item';
       row.innerHTML = `
         <div>
-          <strong>${esc(f.title || 'Untitled feature')}</strong>
+          <div class="p-title-wrap">
+            <span class="p-num">${String(index + 1).padStart(2, '0')}</span>
+            <strong>${esc(f.title || 'Untitled feature')}</strong>
+          </div>
           ${f.description ? `<p>${esc(f.description)}</p>` : ''}
         </div>
-        <span class="p-date">${esc(f.deliveryDate || '—')}</span>
+        <span class="p-date">${esc(formatDisplayDate(f.deliveryDate))}</span>
         <span class="p-payment ${f.paid ? 'paid' : 'remaining'}">${f.paid ? 'PAID' : 'REMAINING'}</span>
         <span class="p-price">${amount(partial ? itemAmounts[index] / 100 : f.price)}</span>
       `;
@@ -587,6 +843,11 @@
       frag.append(row);
     });
     host.append(frag);
+
+    const discVal = number($('discountValue').value);
+    const taxVal = number($('taxRate').value);
+    text('pDiscountLabel', $('discountType').value === 'percent' && discVal > 0 ? `Discount (${Math.min(discVal, 100)}%)` : 'Discount');
+    text('pTaxLabel', $('includeTax').checked && taxVal > 0 ? `Tax / GST (${Math.min(taxVal, 100)}%)` : 'Tax / GST');
 
     text('pSubtotal', amount(v.subtotal));
     text('pDiscount', '−' + amount(v.discount));
@@ -608,16 +869,16 @@
     text('ePaid', amount(paidCents / 100));
     text('eRemaining', amount(remainingCents / 100));
     text('pWords', partial
-      ? `${c.code} · ${amount(remainingCents / 100)} REMAINING`
-      : `${c.code} · TOTAL PAYABLE ${amount(v.grand)}`);
+      ? `${amountToWords(remainingCents / 100, c.code)} · REMAINING`
+      : amountToWords(v.grand, c.code));
 
     text('mGrand', partial ? `${amount(remainingCents / 100)} due` : amount(v.grand));
     const mBadge = $('mStatusBadge');
     mBadge.className = st === 'DUE' ? 'due' : st === 'PARTIAL' ? 'partial' : '';
     mBadge.textContent = st === 'PARTIAL' ? 'PARTIAL · REMAINING' : st;
 
+    paginatePaper();
     applyZoom(currentZoom);
-    updatePageFitBadge();
   }
 
   function onUserEdit() {
@@ -627,18 +888,18 @@
 
   function applyZoom(scale) {
     currentZoom = scale;
-    const paper = $('invoicePaper');
+    const stack = $('paperStack');
     const stage = $('paperStage');
-    if (!paper || !stage) return;
+    if (!stack || !stage) return;
     const fitScale = Math.max(0.25, Math.min(1, (stage.clientWidth - 24) / 794));
     const targetScale = scale === 'fit'
       ? fitScale
       : (window.innerWidth < 1200 ? Math.min(1, fitScale * (scale / 0.75)) : scale);
-    const paperHeight = paper.offsetHeight || 1123;
-    paper.style.transform = `scale(${targetScale})`;
-    paper.style.marginBottom = `${(targetScale - 1) * paperHeight}px`;
+    const stackHeight = stack.offsetHeight || 1122;
+    stack.style.transform = `scale(${targetScale})`;
+    stack.style.marginBottom = `${(targetScale - 1) * stackHeight}px`;
     stage.style.overflowX = targetScale > fitScale + 0.01 ? 'auto' : 'hidden';
-    document.querySelectorAll('.zoom-controls button').forEach(btn => {
+    document.querySelectorAll('.zoom-controls:not(#densityControls) button').forEach(btn => {
       const bz = btn.dataset.zoom === 'fit' ? 'fit' : Number(btn.dataset.zoom);
       btn.classList.toggle('active', bz === scale);
     });
@@ -662,24 +923,35 @@
     return data;
   }
 
+  function setImgWithCors(img, src) {
+    if (/^https?:/i.test(src) && !src.startsWith(location.origin)) {
+      img.crossOrigin = 'anonymous';
+    } else {
+      img.removeAttribute('crossorigin');
+    }
+    img.src = src;
+  }
+
   function applyBrand(brand) {
     if (!brand) return;
     const companyName = brand.companyName || 'SD-Dev Consultancy';
     $('pBrandName').textContent = companyName;
     $('pBrandFooterName').textContent = companyName;
     $('pPaperIdLabel').textContent = `${companyName.toUpperCase()} · OFFICIAL PROJECT RECEIPT`;
-    $('pLogo').src = brand.logoUrl || './logo-mark.png';
-    $('pLogo').alt = `${companyName} logo`;
+    const logoImg = $('pLogo');
+    setImgWithCors(logoImg, brand.logoUrl || './logo-mark.png');
+    logoImg.alt = `${companyName} logo`;
     const signatureImage = $('signatureImage');
     const signatureLabel = $('signatureWrap').querySelector('span');
     if (brand.signatureUrl) {
       signatureImage.hidden = false;
       signatureLabel.hidden = false;
-      signatureImage.src = brand.signatureUrl;
+      setImgWithCors(signatureImage, brand.signatureUrl);
     } else {
       signatureImage.hidden = true;
       signatureLabel.hidden = true;
       signatureImage.removeAttribute('src');
+      signatureImage.removeAttribute('crossorigin');
     }
   }
 
@@ -687,17 +959,43 @@
     const footer = $('paperVerification');
     const link = $('paperVerifyLink');
     const hashNode = $('paperVerifyHash');
+    const qrBox = $('paperVerifyQr');
+    const copyBtn = $('copyVerifyBtn');
     if (!invoice?.verifyCode || !invoice?.lastExportedHash) {
+      activeVerifyUrl = '';
       footer.hidden = true;
+      if (qrBox) { qrBox.innerHTML = ''; qrBox.hidden = true; }
+      if (copyBtn) copyBtn.hidden = true;
       return;
     }
     const url = new URL(location.pathname, location.origin);
     url.searchParams.set('verify', invoice.invoiceNumber);
     url.searchParams.set('code', invoice.verifyCode);
     url.searchParams.set('hash', invoice.lastExportedHash);
+    activeVerifyUrl = url.href;
     link.href = url.href;
-    link.textContent = url.href;
-    hashNode.textContent = `SHA-256 ${invoice.lastExportedHash.slice(0, 16)}`;
+    link.textContent = `${url.origin}${url.pathname}?verify=${invoice.invoiceNumber}`;
+    link.setAttribute('data-verify-link', '1');
+    hashNode.textContent = `SHA-256 ${invoice.lastExportedHash.slice(0, 16)} · CODE ${invoice.verifyCode}`;
+    if (qrBox) {
+      if (typeof window.qrcode === 'function') {
+        try {
+          const qr = window.qrcode(0, 'M');
+          qr.addData(url.href);
+          qr.make();
+          qrBox.innerHTML = qr.createSvgTag({ cellSize: 2, margin: 0 });
+          qrBox.hidden = false;
+          qrBox.setAttribute('data-verify-qr', '1');
+        } catch (_) {
+          qrBox.innerHTML = '';
+          qrBox.hidden = true;
+        }
+      } else {
+        qrBox.innerHTML = '';
+        qrBox.hidden = true;
+      }
+    }
+    if (copyBtn) copyBtn.hidden = false;
     footer.hidden = false;
   }
 
@@ -921,6 +1219,7 @@
       await loadCache(cloudOwnerId);
       activeInvoiceMetadata = cachedBills.find(invoice => invoice.invoiceNumber === d.invoiceNumber) || d;
       window.SDBillCloud.setSyncStatus('CLOUD VAULT', 'ready');
+      render();
       status(`Saved ${d.invoiceNumber} with a SHA-256 integrity hash${cloudMode ? ' and synced to your cloud vault' : ' locally'}.`);
       if (!$('savedBills').hidden) refreshHistory();
       notify('Invoice saved');
@@ -1142,6 +1441,43 @@
     if ($('mPdfBtn')) $('mPdfBtn').textContent = busy ? 'Exporting…' : 'Export PDF';
   }
 
+  async function waitForPaperImages(container) {
+    const imgs = [...container.querySelectorAll('img')].filter(img => !img.hidden && img.getAttribute('src'));
+    await Promise.all(imgs.map(img => new Promise(resolve => {
+      let settled = false;
+      const done = () => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        resolve();
+      };
+      const timer = setTimeout(done, 4000);
+      if (img.complete) {
+        if (img.naturalWidth > 0 && typeof img.decode === 'function') img.decode().then(done).catch(done);
+        else done();
+      } else {
+        img.addEventListener('load', () => {
+          if (typeof img.decode === 'function') img.decode().then(done).catch(done);
+          else done();
+        }, { once: true });
+        img.addEventListener('error', done, { once: true });
+      }
+    })));
+  }
+
+  function addPdfLinkAnnotation(pdf, pageEl, targetEl, pageNumber, url) {
+    if (!targetEl || !url) return;
+    const pageRect = pageEl.getBoundingClientRect();
+    const linkRect = targetEl.getBoundingClientRect();
+    if (pageRect.width <= 0 || pageRect.height <= 0 || linkRect.width <= 0 || linkRect.height <= 0) return;
+    const xMm = ((linkRect.left - pageRect.left) / pageRect.width) * 210;
+    const yMm = ((linkRect.top - pageRect.top) / pageRect.height) * 297;
+    const wMm = (linkRect.width / pageRect.width) * 210;
+    const hMm = (linkRect.height / pageRect.height) * 297;
+    pdf.setPage(pageNumber);
+    pdf.link(xMm, yMm, wMm, hMm, { url });
+  }
+
   async function exportPDF() {
     const cloudOwnerId = cloudMode ? window.SDBillCloud.currentUser()?.id : null;
     if (!await save()) return;
@@ -1158,7 +1494,6 @@
         if (db && !cloudMode) await request(store('readwrite').put(invoice));
         await loadCache();
         activeInvoiceMetadata = cachedBills.find(item => item.invoiceNumber === currentId) || invoice;
-        render();
         window.SDBillCloud.setSyncStatus('CLOUD VAULT', 'ready');
       } catch (error) {
         window.SDBillCloud.setSyncStatus('SYNC ERROR', 'error');
@@ -1167,41 +1502,73 @@
         return;
       }
     }
-    render();
-    const paper = $('invoicePaper');
-    const prevTransform = paper.style.transform;
-    const prevMargin = paper.style.marginBottom;
+
+    const stack = $('paperStack');
+    const prevTransform = stack.style.transform;
+    const prevMargin = stack.style.marginBottom;
+    const prevGap = stack.style.gap;
+    const filename = `${$('invoiceNumber').value.trim() || 'SD-Bill'}.pdf`;
 
     setPdfBusy(true);
-    paper.style.transform = 'none';
-    paper.style.marginBottom = '0';
 
     if (window.html2pdf) {
       try {
-        if (document.fonts?.ready) await document.fonts.ready;
         if (window.innerWidth <= 780) document.body.classList.add('pdf-exporting');
-        await html2pdf().set({
+        render();
+        stack.style.transform = 'none';
+        stack.style.marginBottom = '0';
+        stack.style.gap = '0';
+
+        if (document.fonts?.ready) await document.fonts.ready;
+        await waitForPaperImages(stack);
+
+        const pages = [...stack.querySelectorAll('.paper')];
+        const pageOpt = {
           margin: 0,
-          filename: `${$('invoiceNumber').value.trim() || 'SD-Bill'}.pdf`,
+          filename,
           image: { type: 'png', quality: 1 },
           html2canvas: { scale: 2, useCORS: true, backgroundColor: '#ffffff', scrollY: 0 },
-          jsPDF: { unit: 'mm', format: 'a4', orientation: 'portrait' },
-          pagebreak: { mode: ['avoid-all', 'css', 'legacy'] }
-        }).from(paper).save();
-        notify('PDF exported');
+          jsPDF: { unit: 'mm', format: 'a4', orientation: 'portrait' }
+        };
+
+        const pdf = await html2pdf().set(pageOpt).from(pages[0]).toPdf().get('pdf');
+        for (let i = 1; i < pages.length; i++) {
+          const imgData = await html2pdf().set(pageOpt).from(pages[i]).outputImg('datauristring');
+          pdf.addPage();
+          pdf.addImage(imgData, 'PNG', 0, 0, 210, 297);
+        }
+
+        const lastPage = pages[pages.length - 1];
+        const verifyBox = lastPage?.querySelector('.paper-verification');
+        const verifyLink = lastPage?.querySelector('[data-verify-link]');
+        const verifyQr = lastPage?.querySelector('[data-verify-qr]');
+        if (verifyBox && !verifyBox.hidden && activeVerifyUrl) {
+          addPdfLinkAnnotation(pdf, lastPage, verifyLink, pages.length, activeVerifyUrl);
+          if (verifyQr && !verifyQr.hidden) {
+            addPdfLinkAnnotation(pdf, lastPage, verifyQr, pages.length, activeVerifyUrl);
+          }
+        }
+
+        pdf.save(filename);
+        notify(pages.length > 1 ? `Exported ${pages.length}-page PDF` : 'PDF exported');
       } catch (e) {
         status('PDF export failed: ' + e.message, true);
         notify('PDF export failed', true);
       } finally {
         document.body.classList.remove('pdf-exporting');
-        paper.style.transform = prevTransform;
-        paper.style.marginBottom = prevMargin;
+        stack.style.transform = prevTransform;
+        stack.style.marginBottom = prevMargin;
+        stack.style.gap = prevGap;
+        render();
         setPdfBusy(false);
       }
     } else {
+      render();
+      stack.style.transform = 'none';
+      stack.style.marginBottom = '0';
       window.print();
-      paper.style.transform = prevTransform;
-      paper.style.marginBottom = prevMargin;
+      stack.style.transform = prevTransform;
+      stack.style.marginBottom = prevMargin;
       setPdfBusy(false);
     }
   }
@@ -1630,9 +1997,33 @@
     };
 
     $('lookupId').addEventListener('keydown', e => { if (e.key === 'Enter') load(e.target.value); });
-    window.addEventListener('resize', () => applyZoom(currentZoom));
+    window.addEventListener('resize', () => {
+      paginatePaper();
+      applyZoom(currentZoom);
+    });
 
-    document.querySelectorAll('.zoom-controls button').forEach(btn => {
+    syncDensityControls();
+    $('densityControls')?.querySelectorAll('button').forEach(btn => {
+      btn.onclick = () => {
+        pdfDensity = btn.dataset.density;
+        try { localStorage.setItem(DENSITY_KEY, pdfDensity); } catch (_) { /* noop */ }
+        syncDensityControls();
+        paginatePaper();
+        applyZoom(currentZoom);
+      };
+    });
+
+    $('copyVerifyBtn')?.addEventListener('click', async () => {
+      if (!activeVerifyUrl) return;
+      try {
+        await navigator.clipboard.writeText(activeVerifyUrl);
+        notify('Verification link copied');
+      } catch (_) {
+        notify('Could not copy link', true);
+      }
+    });
+
+    document.querySelectorAll('.zoom-controls:not(#densityControls) button').forEach(btn => {
       btn.onclick = () => applyZoom(btn.dataset.zoom === 'fit' ? 'fit' : Number(btn.dataset.zoom));
     });
 

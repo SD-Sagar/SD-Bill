@@ -12,6 +12,7 @@
   <link href="https://fonts.googleapis.com/css2?family=DM+Mono:wght@400;500&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="style.css">
   <script src="https://cdnjs.cloudflare.com/ajax/libs/html2pdf.js/0.10.1/html2pdf.bundle.min.js" defer></script>
+  <script src="https://cdn.jsdelivr.net/npm/qrcode-generator@1.4.4/qrcode.min.js" defer></script>
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2" defer></script>
   <script src="supabase-config.js" defer></script>
   <script src="cloud.js" defer></script>
@@ -274,12 +275,21 @@
           <span class="fit-badge" id="pageFitBadge">1 PAGE · A4 FIT</span>
         </div>
         <div class="preview-tools">
+          <div class="zoom-controls density-controls" id="densityControls" aria-label="PDF density">
+            <button type="button" data-density="auto" class="active" title="Auto-fit 1 page when close">Auto</button>
+            <button type="button" data-density="normal" title="Standard spacing">Normal</button>
+            <button type="button" data-density="compact" title="Compact spacing for more items">Compact</button>
+          </div>
           <div class="zoom-controls" aria-label="Preview zoom">
             <button type="button" data-zoom="fit">Fit</button>
             <button type="button" data-zoom="0.75">75%</button>
             <button type="button" data-zoom="0.9" class="active">90%</button>
             <button type="button" data-zoom="1">100%</button>
           </div>
+          <button type="button" class="print-btn" id="copyVerifyBtn" title="Copy public verification link" hidden>
+            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></svg>
+            Verify Link
+          </button>
           <button type="button" class="print-btn" id="printBtn" title="Print / System PDF">
             <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 6 2 18 2 18 9"/><path d="M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"/><rect x="6" y="14" width="12" height="8"/></svg>
             Print
@@ -288,7 +298,8 @@
       </div>
 
       <div class="paper-stage" id="paperStage">
-        <article class="paper" id="invoicePaper">
+        <div class="paper-stack" id="paperStack">
+          <article class="paper" id="invoicePaper">
           <div class="paper-accent"></div>
 
           <header class="paper-head">
@@ -355,8 +366,8 @@
             </div>
             <div class="paper-totals">
               <div><span>Subtotal</span><b id="pSubtotal">₹0.00</b></div>
-              <div><span>Discount</span><b id="pDiscount">−₹0.00</b></div>
-              <div id="pTaxAmountRow"><span>Tax / GST</span><b id="pTaxAmount">₹0.00</b></div>
+              <div><span id="pDiscountLabel">Discount</span><b id="pDiscount">−₹0.00</b></div>
+              <div id="pTaxAmountRow"><span id="pTaxLabel">Tax / GST</span><b id="pTaxAmount">₹0.00</b></div>
               <div class="grand"><span>GRAND TOTAL</span><b id="pGrand">₹0.00</b></div>
               <div id="pPaidRow" class="partial-total hide"><span>PAID SERVICES</span><b id="pPaid">₹0.00</b></div>
               <div id="pRemainingRow" class="partial-total remaining hide"><span>REMAINING BALANCE</span><b id="pRemaining">₹0.00</b></div>
@@ -382,14 +393,21 @@
 
           <div class="paper-id">
             <span id="pPaperIdLabel">SD-DEV CONSULTANCY · OFFICIAL PROJECT RECEIPT</span>
-            <span id="pFooterNumber">—</span>
+            <span class="paper-id-right">
+              <span id="pFooterPage"></span>
+              <span id="pFooterNumber">—</span>
+            </span>
           </div>
           <div class="paper-verification" id="paperVerification" hidden>
-            <span>VERIFY THIS EXPORTED RECEIPT</span>
-            <a id="paperVerifyLink"></a>
-            <code id="paperVerifyHash"></code>
+            <div class="paper-verify-qr" id="paperVerifyQr" hidden></div>
+            <div class="paper-verify-meta">
+              <span>VERIFY THIS EXPORTED RECEIPT</span>
+              <a id="paperVerifyLink"></a>
+              <code id="paperVerifyHash"></code>
+            </div>
           </div>
         </article>
+        </div>
       </div>
     </main>
   </div>
